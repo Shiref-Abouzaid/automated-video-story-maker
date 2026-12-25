@@ -5,7 +5,6 @@ import { env } from "../config/env.js";
 import { ProviderError, type ProviderStatusReport } from "./types.js";
 import { getCachedSearch, setCachedSearch } from "./searchCache.js";
 import type { StockSearchOutcome, UnifiedStockCandidate } from "./stockTypes.js";
-import * as fixtures from "../fixtures/pixabay.fixtures.js";
 
 // https://pixabay.com/api/docs/ (Video section). Video-only params — never the image-only
 // ones (colors, image_type) that belong to the separate /api/ (image) endpoint.
@@ -68,16 +67,18 @@ export async function checkConnection(): Promise<ProviderStatusReport> {
   }
 }
 
-/** Picks the best available rendition by real area (width*height) — "large" is not guaranteed
- * to exist for every clip, so every declared rendition key is considered, never one assumed. */
-function pickBestRendition(videos: Record<string, PixabayVideoRendition | undefined>): PixabayVideoRendition | undefined {
-  const renditions = Object.values(videos).filter((v): v is PixabayVideoRendition => Boolean(v && v.url));
-  if (renditions.length === 0) return undefined;
-  return renditions.sort((a, b) => b.width * b.height - a.width * a.height)[0];
+/** The smallest file that still fills the target frame without upscaling, else the biggest one.
+ * No size filter is sent to the API: nearly all stock is landscape, so asking for 1080x1920
+ * would hide almost everything a vertical video could be cropped from. */
+function pickRendition(videos: Record<string, PixabayVideoRendition | undefined>, targetWidth: number, targetHeight: number): PixabayVideoRendition | undefined {
+  const bySize = Object.values(videos)
+    .filter((v): v is PixabayVideoRendition => Boolean(v && v.url))
+    .sort((a, b) => a.width * a.height - b.width * b.height);
+  return bySize.find((v) => v.width >= targetWidth && v.height >= targetHeight) ?? bySize[bySize.length - 1];
 }
 
-function toCandidate(hit: PixabayHit): UnifiedStockCandidate | undefined {
-  const best = pickBestRendition(hit.videos);
+function toCandidate(hit: PixabayHit, targetWidth: number, targetHeight: number): UnifiedStockCandidate | undefined {
+  const best = pickRendition(hit.videos, targetWidth, targetHeight);
   if (!best) return undefined;
   return {
     provider: "pixabay",
@@ -99,30 +100,27 @@ function toCandidate(hit: PixabayHit): UnifiedStockCandidate | undefined {
  * real HTTP failure into "no results". Results are cached for 24h to cut repeat calls and
  * help stay under Pixabay's rate-limit window.
  */
-export async function searchVideos(db: Database.Database, query: string, minWidth?: number, minHeight?: number): Promise<StockSearchOutcome> {
+export async function searchVideos(db: Database.Database, query: string, targetWidth = 1920, targetHeight = 1080): Promise<StockSearchOutcome> {
   if (!isConfigured()) return { kind: "not_configured" };
 
-  const cacheExtra = `${minWidth ?? 0}x${minHeight ?? 0}`;
-  const cached = getCachedSearch<PixabayResponse>(db, "pixabay", query, cacheExtra);
-  const body = cached ?? (await fetchLive(query, minWidth, minHeight));
+  const cached = getCachedSearch<PixabayResponse>(db, "pixabay", query);
+  const body = cached ?? (await fetchLive(query));
   if ("outcome" in body) return body.outcome; // a non-success outcome from the live fetch
-  if (!cached) setCachedSearch(db, "pixabay", query, body, cacheExtra);
+  if (!cached) setCachedSearch(db, "pixabay", query, body);
 
   if (body.hits.length === 0) return { kind: "zero_results" };
-  const candidates = body.hits.map(toCandidate).filter((c): c is UnifiedStockCandidate => Boolean(c));
+  const candidates = body.hits.map((h) => toCandidate(h, targetWidth, targetHeight)).filter((c): c is UnifiedStockCandidate => Boolean(c));
   if (candidates.length === 0) return { kind: "no_suitable_candidates", consideredCount: body.hits.length };
   return { kind: "selected", candidate: candidates[0]!, allCandidates: candidates };
 }
 
-async function fetchLive(query: string, minWidth?: number, minHeight?: number): Promise<PixabayResponse | { outcome: StockSearchOutcome }> {
+async function fetchLive(query: string): Promise<PixabayResponse | { outcome: StockSearchOutcome }> {
   const url = new URL(BASE);
   url.searchParams.set("key", env.PIXABAY_API_KEY);
   url.searchParams.set("q", query.slice(0, 100));
   url.searchParams.set("video_type", "film");
   url.searchParams.set("safesearch", "true");
   url.searchParams.set("per_page", "20");
-  if (minWidth) url.searchParams.set("min_width", String(minWidth));
-  if (minHeight) url.searchParams.set("min_height", String(minHeight));
 
   const res = await fetch(url);
   if (res.status === 429) {
@@ -145,9 +143,4 @@ export async function downloadCandidate(candidate: UnifiedStockCandidate, outDir
   const localPath = join(outDir, `${fileBaseName}.mp4`);
   writeFileSync(localPath, Buffer.from(await res.arrayBuffer()));
   return localPath;
-}
-
-export function fixtureOutcome(query: string): StockSearchOutcome {
-  const candidate = fixtures.videoSearchFixture(query);
-  return { kind: "selected", candidate, allCandidates: [candidate] };
 }

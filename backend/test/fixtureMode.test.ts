@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import * as gemini from "../src/providers/gemini.js";
 import * as youtube from "../src/providers/youtube.js";
-import * as pexels from "../src/providers/pexels.js";
 import { speechFixture } from "../src/fixtures/elevenlabs.fixtures.js";
 import { rmSync, existsSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
@@ -26,13 +25,6 @@ describe("fixture mode is always labeled, never presented as live", () => {
     expect(fixture).toBe(true);
     const { results: stats } = await youtube.getVideoStats(results.map((r) => r.videoId));
     for (const s of stats) expect(typeof s.viewCount).toBe("number"); // fixture still gives an explicit placeholder, not real data
-  });
-
-  it("pexels search returns a labeled fixture when unconfigured", async () => {
-    expect(pexels.isConfigured()).toBe(false);
-    const { results, fixture } = await pexels.searchVideos("sea");
-    expect(fixture).toBe(true);
-    expect(results[0]?.providerAssetId).toContain("FIXTURE");
   });
 
   it("elevenlabs fixture writes a real local silent file, not a fabricated success claim", () => {

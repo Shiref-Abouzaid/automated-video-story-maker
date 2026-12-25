@@ -27,8 +27,3 @@ export class ProviderError extends Error {
     this.name = "ProviderError";
   }
 }
-
-/** True when the adapter should serve labeled fixtures instead of calling the real provider. */
-export function isFixtureMode(configured: boolean, runLive: boolean): boolean {
-  return !configured || !runLive;
-}

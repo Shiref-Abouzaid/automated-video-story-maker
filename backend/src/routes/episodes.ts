@@ -1,12 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { env } from "../config/env.js";
-import { createEpisode, getEpisode, listEpisodes, updateEpisode, deleteScenesForEpisode } from "../db/repo.js";
+import { createEpisode, getEpisode, listEpisodes, updateEpisode, deleteScenesForEpisode, getAsset, getScene, updateScene } from "../db/repo.js";
 import { enqueueEpisode } from "../workflow/runner.js";
 import { subscribeEpisode } from "../workflow/events.js";
-import { scriptHash } from "../workflow/stageHandlers.js";
+import { archiveTake, readTake, scriptHash } from "../workflow/voice.js";
+import { rejectedClips } from "../workflow/assets.js";
+import { deriveBoundedQueries } from "../util/visualQuery.js";
 import { getDb } from "../db/client.js";
-import { ASPECT_RATIOS } from "../workflow/videoFormat.js";
 
 // No default/fallback for either field: the owner must choose both before any project starts,
 // and this is enforced here so a request sent outside the UI is rejected the same way.
@@ -22,9 +23,7 @@ const CompleteScopeBody = z.object({
   aspectRatio: z.enum(["16:9", "9:16"]).optional(),
 });
 
-const ApproveBody = z.object({
-  budgetAuthorizedUsd: z.number().nonnegative().optional(),
-});
+const ReplaceSceneBody = z.object({ query: z.string().max(60).optional() });
 
 const EditScriptBody = z.object({
   title: z.string().optional(),
@@ -89,15 +88,13 @@ export default async function episodeRoutes(app: FastifyInstance) {
     if (ep.stage !== "AWAITING_SCRIPT_APPROVAL") {
       return reply.code(409).send({ error: "not_awaiting_approval", stage: ep.stage });
     }
-    const body = ApproveBody.parse(req.body ?? {});
     const text = ep.script_json ? JSON.parse(ep.script_json).segments.map((s: { canonicalText: string }) => s.canonicalText).join(" ") : "";
     const hash = scriptHash(text);
     updateEpisode(db, ep.id, {
-      stage: "PRONUNCIATION",
+      stage: "VOICE",
       status: "active",
       approved_at: new Date().toISOString(),
       approved_script_hash: hash,
-      budget_authorized_usd: body.budgetAuthorizedUsd ?? env.PAID_SMOKE_TEST_MAX_USD,
     });
     enqueueEpisode(ep.id);
     return getEpisode(db, ep.id);
@@ -141,43 +138,63 @@ export default async function episodeRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>("/api/episodes/:id/resume", async (req, reply) => {
     const ep = getEpisode(db, req.params.id);
     if (!ep) return reply.code(404).send({ error: "not_found" });
-    updateEpisode(db, ep.id, { status: "active" });
+    if (ep.status === "active" || ep.status === "ready") return ep;
+    // Rendering restarts from ASSETS, which only fills in clips that are actually missing on disk.
+    const stage = ep.stage === "EDIT" || ep.stage === "SHORTS" ? "ASSETS" : ep.stage;
+    updateEpisode(db, ep.id, { status: "active", stage, error_json: null });
     enqueueEpisode(ep.id);
     return getEpisode(db, ep.id);
   });
 
   /**
-   * A distinct, narrower action from the generic /resume: only for a paused/failed episode
-   * that already has narration, assets, and (usually) a timeline — it never touches
-   * DISCOVERY/RESEARCH/SCRIPT/VOICE/ASSETS, and genuine script-approval pauses
-   * (AWAITING_SCRIPT_APPROVAL) and real provider-confirmation pauses are explicitly out of
-   * scope here (the latter is reported back by the stage handler itself, not bypassed).
-   * The stage machine's own idempotent checks (an in-flight export job, a missing timeline)
-   * decide what actually needs to run — this endpoint only re-enters it.
+   * Swaps one scene's clip and rebuilds the video. Voice, script and every other scene stay as
+   * they are. An optional search word (English, like the stock sites expect) is tried first.
    */
-  app.post<{ Params: { id: string } }>("/api/episodes/:id/resume-export", async (req, reply) => {
+  app.post<{ Params: { id: string; sceneId: string } }>("/api/episodes/:id/scenes/:sceneId/replace", async (req, reply) => {
     const ep = getEpisode(db, req.params.id);
-    if (!ep) return reply.code(404).send({ error: "not_found" });
-    const recoverableStages = ["EDIT", "QC", "EXPORT", "SHORTS"];
-    const recoverableStatuses = ["paused_review", "failed"];
-    if (!recoverableStages.includes(ep.stage) || !recoverableStatuses.includes(ep.status)) {
-      return reply.code(409).send({
-        error: "not_a_recoverable_export_failure",
-        stage: ep.stage,
-        status: ep.status,
-        message: "This action only applies to a paused/failed EDIT, QC, EXPORT or SHORTS stage — not a script-approval pause or an active/ready/cancelled episode.",
-      });
+    const scene = getScene(db, req.params.sceneId);
+    if (!ep || !scene || scene.episode_id !== ep.id) return reply.code(404).send({ error: "not_found" });
+    if (ep.status === "active") return reply.code(409).send({ error: "busy", message: "الحلقة شغالة دلوقتي. استنى لما تخلص وبعدها بدّل" });
+    const query = ReplaceSceneBody.parse(req.body ?? {}).query?.trim();
+    if (query && deriveBoundedQueries({ canonicalText: "", searchTermsHint: [query] }).length === 0) {
+      return reply.code(400).send({ error: "bad_query", message: "اكتب كلمة أو كلمتين بالإنجليزي لحاجة بتتشاف، زي: prison cell" });
     }
-    // Always step back through EDIT before letting EXPORT/SHORTS run again — timeline_url
-    // being set is not proof EDIT actually placed real clips/narration (confirmed live: a
-    // project can have a timeline_url while its timeline holds zero clips, zero bin assets).
-    // EDIT's own reconciliation is cheap and idempotent when clips/audio are already real and
-    // present, so this never re-does completed work; it only ever repairs what's missing.
-    const fields: Record<string, unknown> = { status: "active" };
-    if (ep.stage === "EXPORT" || ep.stage === "SHORTS") fields.stage = "EDIT";
-    updateEpisode(db, ep.id, fields);
+    const terms = scene.search_terms_json ? (JSON.parse(scene.search_terms_json) as string[]) : [];
+    const old = scene.asset_id ? getAsset(db, scene.asset_id) : undefined;
+    const rejected = rejectedClips(scene);
+    if (old?.provider_asset_id) rejected.push(`${old.provider}:${old.provider_asset_id}`);
+    updateScene(db, scene.id, {
+      asset_id: null,
+      status: "pending",
+      flag_reason: null,
+      constraints_json: JSON.stringify({ rejected }),
+      search_terms_json: JSON.stringify(query ? [query, ...terms.filter((t) => t !== query)] : terms),
+    });
+    updateEpisode(db, ep.id, { stage: "ASSETS", status: "active", error_json: null });
     enqueueEpisode(ep.id);
     return reply.code(202).send(getEpisode(db, ep.id));
+  });
+
+  /** Records the approved script again with the current voice and model. Spends voice credits. */
+  app.post<{ Params: { id: string } }>("/api/episodes/:id/regenerate-voice", async (req, reply) => {
+    const ep = getEpisode(db, req.params.id);
+    if (!ep) return reply.code(404).send({ error: "not_found" });
+    if (ep.status === "active") return reply.code(409).send({ error: "busy", message: "الحلقة شغالة دلوقتي. استنى لما تخلص" });
+    if (!ep.approved_script_hash || ep.approved_script_hash !== ep.script_hash) {
+      return reply.code(409).send({ error: "not_approved", message: "وافق على النص الأول" });
+    }
+    archiveTake(ep.id);
+    updateEpisode(db, ep.id, { stage: "VOICE", status: "active", error_json: null });
+    enqueueEpisode(ep.id);
+    return reply.code(202).send(getEpisode(db, ep.id));
+  });
+
+  /** How the narration was made. Null for takes older than this record. */
+  app.get<{ Params: { id: string } }>("/api/episodes/:id/voice", async (req) => {
+    const take = readTake(req.params.id);
+    if (!take) return { take: null, currentModel: env.ELEVENLABS_MODEL_ID };
+    const { characters: _characters, textHash: _textHash, ...rest } = take;
+    return { take: rest, currentModel: env.ELEVENLABS_MODEL_ID };
   });
 
   app.get<{ Params: { id: string } }>("/api/episodes/:id/events", async (req, reply) => {

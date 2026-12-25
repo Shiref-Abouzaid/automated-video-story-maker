@@ -9,6 +9,10 @@ describe("pronunciation dictionary", () => {
     expect(canonical).toBe("التعليقات كتير النهاردة"); // caller's canonical string is never mutated
   });
 
+  it("does not touch longer words that merely contain the entry", () => {
+    expect(applyPronunciationDictionary("قال إنها قالت، قال!", [{ word: "قال", alias: "آل" }])).toBe("آل إنها قالت، آل!");
+  });
+
   it("never applies a blanket substitution across every occurrence of the letter ق globally", () => {
     const canonical = "قال له قبل ما يروح للسوق";
     // No dictionary entry targets the letter itself, only whole words would ever be entered.

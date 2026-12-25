@@ -23,13 +23,3 @@ export function narrationFixture(): unknown {
     note: "FIXTURE output — not a live Gemini generation",
   };
 }
-
-export function visionInspectionFixture(): unknown {
-  return {
-    relevant: true,
-    matchesEra: true,
-    matchesEnvironment: true,
-    concerns: [],
-    note: "FIXTURE output — not a live Gemini vision inspection",
-  };
-}

@@ -1,4 +1,4 @@
-/** One normalized shape across every stock video provider (InVideo, Pixabay, Coverr, Pexels). */
+/** One normalized shape across every stock video provider (Pixabay, Coverr). */
 export interface UnifiedStockCandidate {
   provider: string;
   providerAssetId: string;
@@ -6,8 +6,7 @@ export interface UnifiedStockCandidate {
   title?: string;
   tags?: string[];
   previewUrl?: string;
-  /** The real, usable download reference — a CDN URL for Pixabay/Coverr/Pexels, or the
-   * provider's own stock id for InVideo (attached in-project via add_media's `stock` field). */
+  /** The full-quality file's URL, never a preview. */
   downloadRef: string;
   widthPx: number;
   heightPx: number;

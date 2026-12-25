@@ -47,21 +47,10 @@ export const SCRIPT_SCHEMA = {
               "name, a place, a monetary amount, or words like 'fact', 'check', 'claim', 'story'. Never concatenate words into one long phrase.",
           },
         },
-        required: ["canonicalText", "visualIntent"],
+        required: ["canonicalText", "visualIntent", "searchTerms"],
       },
     },
     signatureLineIncluded: { type: "boolean" },
   },
   required: ["title", "segments"],
-};
-
-export const VISION_INSPECTION_SCHEMA = {
-  type: "object",
-  properties: {
-    relevant: { type: "boolean" },
-    matchesEra: { type: "boolean" },
-    matchesEnvironment: { type: "boolean" },
-    concerns: { type: "array", items: { type: "string" } },
-  },
-  required: ["relevant", "concerns"],
 };

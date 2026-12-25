@@ -11,7 +11,6 @@ export interface EpisodeRow {
   status: EpisodeStatus;
   target_seconds: number;
   aspect_ratio: AspectRatio | null; // null only for legacy episodes predating this field
-  timeline_url: string | null; // the real persisted InVideo project/timeline URL, once built
   shorts_count: number;
   script_json: string | null;
   script_hash: string | null;
@@ -34,7 +33,7 @@ export function createEpisode(
   const now = nowIso();
   db.prepare(
     `INSERT INTO episodes (id, candidate_id, seed_query, stage, status, target_seconds, aspect_ratio, shorts_count, created_at, updated_at)
-     VALUES (@id, @candidate_id, @seed_query, 'DISCOVERY', 'active', @target_seconds, @aspect_ratio, @shorts_count, @now, @now)`
+     VALUES (@id, @candidate_id, @seed_query, 'RESEARCH', 'active', @target_seconds, @aspect_ratio, @shorts_count, @now, @now)`
   ).run({
     id,
     candidate_id: input.candidateId ?? null,
@@ -149,12 +148,6 @@ export function findPendingProviderRequests(db: Database.Database): ProviderRequ
   return db.prepare(`SELECT * FROM provider_requests WHERE status IN ('dispatched','polling')`).all() as ProviderRequestRow[];
 }
 
-export function getLatestProviderRequest(db: Database.Database, episodeId: string, provider: string, operation: string): ProviderRequestRow | undefined {
-  return db
-    .prepare(`SELECT * FROM provider_requests WHERE episode_id = ? AND provider = ? AND operation = ? ORDER BY created_at DESC LIMIT 1`)
-    .get(episodeId, provider, operation) as ProviderRequestRow | undefined;
-}
-
 export function insertScene(
   db: Database.Database,
   input: {
@@ -186,6 +179,7 @@ export function insertScene(
 export function listScenes(db: Database.Database, episodeId: string) {
   return db.prepare(`SELECT * FROM scenes WHERE episode_id = ? ORDER BY segment_index ASC`).all(episodeId) as {
     id: string;
+    episode_id: string;
     segment_index: number;
     canonical_text: string;
     speech_text: string;
@@ -194,6 +188,7 @@ export function listScenes(db: Database.Database, episodeId: string) {
     visual_intent: string | null;
     search_terms_json: string | null;
     asset_id: string | null;
+    constraints_json: string | null;
     status: string;
     flag_reason: string | null;
   }[];
@@ -253,16 +248,8 @@ export interface AssetRow {
   local_path: string | null;
   source_page_url: string | null;
   remote_media_url: string | null;
-  invideo_sequence_url: string | null;
 }
 
 export function getAsset(db: Database.Database, id: string): AssetRow | undefined {
   return db.prepare("SELECT * FROM assets WHERE id = ?").get(id) as AssetRow | undefined;
-}
-
-export function updateAsset(db: Database.Database, id: string, fields: Partial<Record<string, unknown>>): void {
-  const keys = Object.keys(fields);
-  if (keys.length === 0) return;
-  const setClause = keys.map((k) => `${k} = @${k}`).join(", ");
-  db.prepare(`UPDATE assets SET ${setClause} WHERE id = @id`).run({ ...fields, id });
 }

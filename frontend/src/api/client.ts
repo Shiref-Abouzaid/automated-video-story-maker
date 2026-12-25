@@ -10,7 +10,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`${res.status} ${res.statusText}: ${body}`);
+    let message: string | undefined;
+    try {
+      message = (JSON.parse(body) as { message?: string }).message;
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(message ?? `${res.status} ${res.statusText}: ${body}`);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -28,7 +34,6 @@ export interface Episode {
   script_json: string | null;
   script_hash: string | null;
   approved_at: string | null;
-  budget_authorized_usd: number | null;
   error_json: string | null;
   created_at: string;
   updated_at: string;
@@ -46,10 +51,31 @@ export interface ConnectionsResponse {
   gemini: ProviderStatus;
   youtube: ProviderStatus;
   elevenlabs: ProviderStatus;
-  pexels: ProviderStatus;
   pixabay: ProviderStatus;
   coverr: ProviderStatus;
-  invideo: ProviderStatus;
+}
+
+export interface Scene {
+  id: string;
+  segment_index: number;
+  canonical_text: string;
+  visual_intent: string | null;
+  search_terms_json: string | null;
+  start_ms: number | null;
+  end_ms: number | null;
+  status: string;
+  flag_reason: string | null;
+  provider: string | null;
+  source_page_url: string | null;
+  clipUrl: string | null;
+}
+
+export interface VoiceTake {
+  modelId: string;
+  voiceId: string;
+  voiceSettings: Record<string, unknown> | null;
+  durationSeconds: number;
+  createdAt: string;
 }
 
 export interface StockTestSearchResult {
@@ -84,22 +110,17 @@ export const api = {
     request<Episode>("/episodes", { method: "POST", body: JSON.stringify(input) }),
   completeScope: (id: string, input: { targetDurationSeconds?: number; aspectRatio?: "16:9" | "9:16" }) =>
     request<Episode>(`/episodes/${id}/scope`, { method: "PATCH", body: JSON.stringify(input) }),
-  approveEpisode: (id: string, budgetAuthorizedUsd?: number) =>
-    request<Episode>(`/episodes/${id}/approve`, { method: "POST", body: JSON.stringify({ budgetAuthorizedUsd }) }),
+  approveEpisode: (id: string) => request<Episode>(`/episodes/${id}/approve`, { method: "POST" }),
   cancelEpisode: (id: string) => request<Episode>(`/episodes/${id}/cancel`, { method: "POST" }),
   resumeEpisode: (id: string) => request<Episode>(`/episodes/${id}/resume`, { method: "POST" }),
-  resumeExport: (id: string) => request<Episode>(`/episodes/${id}/resume-export`, { method: "POST" }),
-  scenes: (id: string) => request<unknown[]>(`/episodes/${id}/scenes`),
+  replaceScene: (id: string, sceneId: string, query?: string) =>
+    request<Episode>(`/episodes/${id}/scenes/${sceneId}/replace`, { method: "POST", body: JSON.stringify({ query: query || undefined }) }),
+  regenerateVoice: (id: string) => request<Episode>(`/episodes/${id}/regenerate-voice`, { method: "POST" }),
+  voiceTake: (id: string) => request<{ take: VoiceTake | null; currentModel: string }>(`/episodes/${id}/voice`),
+  scenes: (id: string) => request<Scene[]>(`/episodes/${id}/scenes`),
   claims: (id: string) => request<unknown[]>(`/episodes/${id}/claims`),
   providerRequests: (id: string) => request<unknown[]>(`/episodes/${id}/provider-requests`),
   connections: () => request<ConnectionsResponse>("/connections"),
-  invideoDeviceStart: () =>
-    request<{ verificationUri: string; verificationUriComplete?: string; userCode: string; deviceCode: string; intervalSeconds: number; expiresInSeconds: number }>(
-      "/connections/invideo/device-start",
-      { method: "POST" }
-    ),
-  invideoDevicePoll: (deviceCode: string) =>
-    request<{ status: string }>("/connections/invideo/device-poll", { method: "POST", body: JSON.stringify({ deviceCode }) }),
   elevenlabsVoices: () => request<{ voiceId: string; name: string }[]>("/connections/elevenlabs/voices"),
   testPixabaySearch: () => request<StockTestSearchResult>("/connections/pixabay/test-search"),
   testCoverrSearch: () => request<StockTestSearchResult>("/connections/coverr/test-search"),
@@ -119,9 +140,11 @@ export const api = {
 
 export function subscribeEpisodeEvents(
   id: string,
-  onEvent: (e: { stage: string; type: string; message: string; progressPct?: number; data?: Record<string, unknown> }) => void
+  onEvent: (e: { stage: string; type: string; message: string; progressPct?: number; data?: Record<string, unknown> }) => void,
+  onOpen: () => void
 ) {
   const source = new EventSource(`${BASE}/episodes/${id}/events`);
+  source.onopen = onOpen; // the server replays the whole log on every (re)connect
   source.onmessage = (ev) => {
     try {
       onEvent(JSON.parse(ev.data));

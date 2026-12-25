@@ -46,8 +46,10 @@ export function speechFixture(outDir: string, fileBaseName: string): SpeechResul
     localPath,
     durationSeconds,
     characters,
+    timing: "exact",
     modelId: "FIXTURE_MODEL",
     voiceId: "FIXTURE_VOICE",
+    voiceSettings: null,
     outputFormat: "wav_silent_fixture",
     fixture: true,
   };

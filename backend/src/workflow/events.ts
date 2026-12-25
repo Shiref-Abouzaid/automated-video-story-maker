@@ -5,7 +5,7 @@ import { newId, nowIso } from "../util/ids.js";
 export interface JobEvent {
   episodeId: string;
   stage: string;
-  type: "progress" | "log" | "error" | "needs_confirmation" | "needs_review";
+  type: "progress" | "log" | "error" | "needs_review";
   message: string;
   progressPct?: number;
   data?: Record<string, unknown>;

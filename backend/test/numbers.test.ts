@@ -56,6 +56,13 @@ describe("validateScript opening style", () => {
     expect(result.issues.some((i) => i.kind === "missing_second_person_opening")).toBe(true);
   });
 
+  it("accepts the way the owner opens his own episodes", async () => {
+    const { OWNER_STYLE_SAMPLES } = await import("../src/workflow/styleSamples.js");
+    const opening = OWNER_STYLE_SAMPLES[0]!.split("\n")[0]!;
+    expect(opening).not.toContain("إنت ");
+    expect(validateScript([{ index: 0, text: opening }]).ok).toBe(true);
+  });
+
   it("does not false-match the unrelated word كانت as a second-person opening", () => {
     const result = validateScript([{ index: 0, text: "كانت الحرب في أوجها لما حصل اللي حصل." }]);
     expect(result.ok).toBe(false);

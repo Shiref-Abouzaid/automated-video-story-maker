@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
 import { getDb } from "../db/client.js";
 import { newId, nowIso } from "../util/ids.js";
 import * as youtube from "../providers/youtube.js";
@@ -32,7 +32,18 @@ export default async function miscRoutes(app: FastifyInstance) {
   });
 
   app.get<{ Params: { id: string } }>("/api/episodes/:id/scenes", async (req) =>
-    db.prepare("SELECT * FROM scenes WHERE episode_id = ? ORDER BY segment_index ASC").all(req.params.id)
+    (
+      db
+        .prepare(
+          `SELECT s.id, s.segment_index, s.canonical_text, s.visual_intent, s.search_terms_json, s.start_ms, s.end_ms, s.status, s.flag_reason,
+                  a.provider, a.local_path, a.source_page_url
+           FROM scenes s LEFT JOIN assets a ON a.id = s.asset_id WHERE s.episode_id = ? ORDER BY s.segment_index ASC`
+        )
+        .all(req.params.id) as { local_path: string | null }[]
+    ).map(({ local_path, ...scene }) => ({
+      ...scene,
+      clipUrl: local_path && existsSync(local_path) ? `/files/${req.params.id}/assets/${encodeURIComponent(basename(local_path))}` : null,
+    }))
   );
 
   app.get<{ Params: { id: string } }>("/api/episodes/:id/claims", async (req) =>
@@ -76,7 +87,7 @@ export default async function miscRoutes(app: FastifyInstance) {
       } catch {
         return [];
       }
-      return entries.flatMap((name) => {
+      return entries.filter((name) => !(prefix === "" && name === "render")).flatMap((name) => {
         const full = join(dir, name);
         const rel = `${prefix}/${name}`;
         const st = statSync(full);
@@ -93,7 +104,7 @@ export default async function miscRoutes(app: FastifyInstance) {
     try {
       exportFiles = readdirSync(exportsDir)
         .filter((name) => name.startsWith(`${req.params.id}-`))
-        .map((name) => ({ path: `exports/${name}`, url: `/exports/${name}`, sizeBytes: statSync(join(exportsDir, name)).size }));
+        .map((name) => ({ path: `exports/${name}`, url: `/exports/${name}?v=${Math.round(statSync(join(exportsDir, name)).mtimeMs)}`, sizeBytes: statSync(join(exportsDir, name)).size }));
     } catch {
       // no exports directory yet
     }

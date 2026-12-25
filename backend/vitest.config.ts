@@ -1,32 +1,23 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "vitest/config";
 
-// Ordinary tests must always run in fixture mode, even if backend/.env holds real provider
-// credentials for live use. dotenv (loaded by src/config/env.ts) never overwrites a var
-// that's already set, so blanking these here before any test file imports env.ts keeps
-// real keys out of this process and guarantees no paid calls happen during `npm test`.
+// Blank keys keep every ordinary test offline and free, even when backend/.env holds real ones
+// (dotenv never overrides a variable that is already set). Files go to the system temp folder,
+// never into the app's real data.
 export default defineConfig({
   test: {
     environment: "node",
     include: ["test/**/*.test.ts"],
-    exclude: ["test/live/**"],
+    testTimeout: 60_000,
     env: {
       GEMINI_API_KEY: "",
       YOUTUBE_API_KEY: "",
       ELEVENLABS_API_KEY: "",
       ELEVENLABS_VOICE_ID: "",
-      PEXELS_API_KEY: "",
       PIXABAY_API_KEY: "",
       COVERR_API_KEY: "",
-      // InVideo auth isn't a static key — it's a token file on disk (backend/data/private/invideo
-      // holds a real one from live device sign-in). Point ordinary tests at an empty directory
-      // so loadStoredToken() never finds it and no authenticated MCP calls happen during `npm test`.
-      INVIDEO_AUTH_DIR: "./data/.test-invideo-auth-empty",
-      // Stage handlers write real local files (exports, downloaded assets) via the global
-      // env.DATA_DIR, not the per-test tmpdir a test passes to openDb()/buildApp() — so
-      // without this override, ordinary tests would quietly write into the real
-      // backend/data used by the actual running app. Episode IDs are unique, so sharing
-      // one test-only directory across test files is safe.
-      DATA_DIR: "./data/.test-run",
+      DATA_DIR: join(tmpdir(), "kym-test-data"),
     },
   },
 });

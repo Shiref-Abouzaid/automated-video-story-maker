@@ -5,7 +5,6 @@ import { env } from "../config/env.js";
 import { ProviderError, type ProviderStatusReport } from "./types.js";
 import { getCachedSearch, setCachedSearch } from "./searchCache.js";
 import type { StockSearchOutcome, UnifiedStockCandidate } from "./stockTypes.js";
-import * as fixtures from "../fixtures/coverr.fixtures.js";
 
 // https://api.coverr.co/docs/auth/ , https://api.coverr.co/docs/videos/ , https://coverr.co/license
 const BASE = "https://api.coverr.co/videos";
@@ -156,9 +155,4 @@ export async function downloadCandidate(db: Database.Database, candidate: Unifie
   const localPath = join(outDir, `${fileBaseName}.mp4`);
   writeFileSync(localPath, Buffer.from(await res.arrayBuffer()));
   return localPath;
-}
-
-export function fixtureOutcome(query: string): StockSearchOutcome {
-  const candidate = fixtures.videoSearchFixture(query);
-  return { kind: "selected", candidate, allCandidates: [candidate] };
 }

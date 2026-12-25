@@ -9,6 +9,7 @@ export default defineConfig({
     proxy: {
       "/api": "http://127.0.0.1:4000",
       "/exports": "http://127.0.0.1:4000",
+      "/files": "http://127.0.0.1:4000",
     },
   },
 });

@@ -62,7 +62,7 @@ describe("budget ledger", () => {
 
   it("blocks new reservations while unknown-cost usage is unresolved", () => {
     withTempDb((db) => {
-      recordUnknownUsage(db, { provider: "invideo", description: "unclear export price" });
+      recordUnknownUsage(db, { provider: "elevenlabs", description: "unclear export price" });
       expect(() =>
         reserveBudget(db, { provider: "gemini", estimatedUsd: 0.01, description: "x", pricingSource: "t", pricingUnit: "t" })
       ).toThrow(UnresolvedUnknownUsageError);
@@ -71,7 +71,7 @@ describe("budget ledger", () => {
 
   it("unblocks once unknown usage is resolved with a real amount", () => {
     withTempDb((db) => {
-      const id = recordUnknownUsage(db, { provider: "invideo", description: "unclear" });
+      const id = recordUnknownUsage(db, { provider: "elevenlabs", description: "unclear" });
       resolveUnknownUsage(db, id, 0.5, "confirmed via dashboard");
       const id2 = reserveBudget(db, { provider: "gemini", estimatedUsd: 0.01, description: "x", pricingSource: "t", pricingUnit: "t" });
       expect(id2).toBeTruthy();
@@ -80,11 +80,11 @@ describe("budget ledger", () => {
 
   it("does not double-count a subscription and its included credits as two cash bills", () => {
     withTempDb((db) => {
-      recordOwnerEnteredFact(db, { entryType: "subscription_cash", provider: "invideo", amountUsd: 20, description: "InVideo plan" });
-      recordOwnerEnteredFact(db, { entryType: "credit_quota", provider: "invideo", quotaUnits: 100, quotaKind: "invideo_stock_license", description: "included stock licenses" });
+      recordOwnerEnteredFact(db, { entryType: "subscription_cash", provider: "elevenlabs", amountUsd: 20, description: "monthly plan" });
+      recordOwnerEnteredFact(db, { entryType: "credit_quota", provider: "elevenlabs", quotaUnits: 100, quotaKind: "characters", description: "included characters" });
       const summary = getLedgerSummary(db);
       expect(summary.committedCashUsd).toBeCloseTo(20, 5);
-      expect(summary.creditQuotas.invideo_stock_license).toBe(100);
+      expect(summary.creditQuotas.characters).toBe(100);
     });
   });
 

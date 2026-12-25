@@ -35,14 +35,12 @@ CREATE TABLE IF NOT EXISTS episodes (
   id TEXT PRIMARY KEY,
   candidate_id TEXT REFERENCES candidates(id),
   seed_query TEXT,
-  stage TEXT NOT NULL DEFAULT 'DISCOVERY',
+  stage TEXT NOT NULL DEFAULT 'RESEARCH',
   status TEXT NOT NULL DEFAULT 'active', -- active | paused_budget | paused_review | needs_reauth | failed | cancelled | ready
   target_seconds INTEGER NOT NULL,
   aspect_ratio TEXT, -- '16:9' | '9:16' — required for every new episode at creation time;
                       -- NULL only on rows from before this column existed, which the runner
                       -- blocks on until the owner completes them.
-  timeline_url TEXT, -- the real, persisted InVideo project/timeline URL returned by add_media,
-                      -- never a fabricated reference. EXPORT reads this instead of inventing one.
   shorts_count INTEGER NOT NULL DEFAULT 0,
   script_json TEXT,
   script_hash TEXT,
@@ -89,7 +87,7 @@ CREATE TABLE IF NOT EXISTS scenes (
   end_ms INTEGER,
   visual_intent TEXT,
   search_terms_json TEXT,
-  constraints_json TEXT,
+  constraints_json TEXT, -- {"rejected": ["provider:id"]}: clips the owner swapped out
   asset_id TEXT,
   crop_motion_json TEXT,
   status TEXT NOT NULL DEFAULT 'pending', -- pending | sourced | flagged | approved
@@ -101,13 +99,12 @@ CREATE INDEX IF NOT EXISTS idx_scenes_episode ON scenes(episode_id);
 
 CREATE TABLE IF NOT EXISTS assets (
   id TEXT PRIMARY KEY,
-  provider TEXT NOT NULL, -- invideo_stock | pexels | original_still | generated
+  provider TEXT NOT NULL, -- pixabay | coverr (invideo_stock on old rows)
   provider_asset_id TEXT,
   kind TEXT NOT NULL, -- video | image
   local_path TEXT,
   source_page_url TEXT, -- human-viewable attribution/credits page, never a direct file
-  remote_media_url TEXT, -- the provider's own direct, publicly fetchable file URL (CDN), usable as InVideo's media_url
-  invideo_sequence_url TEXT, -- for provider invideo_stock: the project's own sequence URL wrapping this stock pick, from add_media/read — usable directly as edit_timeline's `asset` field, with no further add_media call
+  remote_media_url TEXT, -- the provider's own direct, publicly fetchable file URL (CDN), may expire
   creator TEXT,
   license_json TEXT,
   inspection_json TEXT, -- vision pass result
@@ -168,7 +165,7 @@ CREATE TABLE IF NOT EXISTS job_events (
   id TEXT PRIMARY KEY,
   episode_id TEXT NOT NULL REFERENCES episodes(id),
   stage TEXT NOT NULL,
-  type TEXT NOT NULL, -- progress | log | error | needs_confirmation | needs_review
+  type TEXT NOT NULL, -- progress | log | error | needs_review
   message TEXT NOT NULL,
   progress_pct REAL,
   data_json TEXT,

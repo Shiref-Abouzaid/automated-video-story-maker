@@ -47,6 +47,21 @@ describe("pixabay adapter — real request construction", () => {
     expect(calledUrl.searchParams.has("colors")).toBe(false);
   });
 
+  it("asks for no minimum size, and takes the smallest file that still fills the frame", async () => {
+    const r = (width: number, height: number) => ({ url: `https://cdn/${width}.mp4`, width, height, size: 1 });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ total: 1, totalHits: 1, hits: [{ id: 1, pageURL: "p", tags: "", duration: 9, user: "u", videos: { large: r(3840, 2160), medium: r(1920, 1080), small: r(1280, 720) } }] })
+    );
+    const pixabay = await import("../src/providers/pixabay.js");
+    const pick = async (w: number, h: number) => {
+      const o = await pixabay.searchVideos(db, "ocean", w, h);
+      return o.kind === "selected" ? o.candidate.widthPx : undefined;
+    };
+    expect(await pick(1920, 1080)).toBe(1920);
+    expect(await pick(1080, 1920)).toBe(3840); // cropping a vertical frame out of 1080p would blur it
+    expect(new URL(String(fetchSpy.mock.calls[0]![0])).searchParams.has("min_height")).toBe(false);
+  });
+
   it("picks the best available rendition by real area, never assuming 'large' exists", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(

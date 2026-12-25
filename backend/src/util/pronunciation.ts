@@ -14,7 +14,9 @@ export function applyPronunciationDictionary(canonicalText: string, entries: Pro
   let speech = canonicalText;
   for (const entry of entries) {
     if (!entry.word) continue;
-    speech = speech.split(entry.word).join(entry.alias);
+    const escaped = entry.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // \b ignores Arabic, so word edges are spelled out: no letter, mark or digit on either side.
+    speech = speech.replace(new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escaped}(?![\\p{L}\\p{M}\\p{N}])`, "gu"), () => entry.alias);
   }
   return speech;
 }

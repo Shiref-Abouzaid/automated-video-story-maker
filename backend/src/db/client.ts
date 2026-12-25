@@ -27,16 +27,17 @@ function migrate(instance: Database.Database): void {
   if (!episodeColumns.some((c) => c.name === "aspect_ratio")) {
     instance.exec("ALTER TABLE episodes ADD COLUMN aspect_ratio TEXT");
   }
-  if (!episodeColumns.some((c) => c.name === "timeline_url")) {
-    instance.exec("ALTER TABLE episodes ADD COLUMN timeline_url TEXT");
-  }
   const assetColumns = instance.prepare("PRAGMA table_info(assets)").all() as { name: string }[];
   if (!assetColumns.some((c) => c.name === "remote_media_url")) {
     instance.exec("ALTER TABLE assets ADD COLUMN remote_media_url TEXT");
   }
-  if (!assetColumns.some((c) => c.name === "invideo_sequence_url")) {
-    instance.exec("ALTER TABLE assets ADD COLUMN invideo_sequence_url TEXT");
-  }
+  // Stages that existed only for InVideo or did nothing. Episodes parked there continue from the
+  // stage that does the real work; status is untouched, so nothing starts by itself.
+  instance.exec(`
+    UPDATE episodes SET stage = 'RESEARCH' WHERE stage = 'DISCOVERY';
+    UPDATE episodes SET stage = 'VOICE' WHERE stage = 'PRONUNCIATION';
+    UPDATE episodes SET stage = 'ASSETS' WHERE stage IN ('SHOT_PLAN', 'QC', 'EXPORT');
+  `);
 }
 
 export function openDb(dataDir: string): Database.Database {

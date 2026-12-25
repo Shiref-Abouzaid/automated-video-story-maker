@@ -3,14 +3,9 @@ import { getDb } from "../db/client.js";
 import * as gemini from "../providers/gemini.js";
 import * as youtube from "../providers/youtube.js";
 import * as elevenlabs from "../providers/elevenlabs.js";
-import * as pexels from "../providers/pexels.js";
 import * as pixabay from "../providers/pixabay.js";
 import * as coverr from "../providers/coverr.js";
-import * as invideo from "../providers/invideo.js";
-import { pollDeviceToken, type DeviceAuthStart } from "../providers/invideoAuth.js";
 import type { ProviderStatusReport } from "../providers/types.js";
-
-const pendingDeviceAuth = new Map<string, DeviceAuthStart>();
 
 function persistStatus(report: ProviderStatusReport) {
   const db = getDb();
@@ -31,17 +26,15 @@ function persistStatus(report: ProviderStatusReport) {
 
 export default async function connectionRoutes(app: FastifyInstance) {
   app.get("/api/connections", async () => {
-    const [g, y, e, p, pb, cv, i] = await Promise.all([
+    const [g, y, e, pb, cv] = await Promise.all([
       gemini.checkConnection(),
       youtube.checkConnection(),
       elevenlabs.checkConnection(),
-      pexels.checkConnection(),
       pixabay.checkConnection(),
       coverr.checkConnection(),
-      invideo.checkConnection(),
     ]);
-    for (const r of [g, y, e, p, pb, cv, i]) persistStatus(r);
-    return { gemini: g, youtube: y, elevenlabs: e, pexels: p, pixabay: pb, coverr: cv, invideo: i };
+    for (const r of [g, y, e, pb, cv]) persistStatus(r);
+    return { gemini: g, youtube: y, elevenlabs: e, pixabay: pb, coverr: cv };
   });
 
   // Independent diagnostics (point 5): each test calls the real backend adapter with a fixed
@@ -104,31 +97,12 @@ export default async function connectionRoutes(app: FastifyInstance) {
     }
   });
 
-  app.post("/api/connections/invideo/device-start", async (_req, reply) => {
+  app.get("/api/connections/elevenlabs/history", async (_req, reply) => {
     try {
-      const start = await invideo.beginDeviceAuthorization();
-      pendingDeviceAuth.set(start.deviceCode, start);
-      return {
-        verificationUri: start.verificationUri,
-        verificationUriComplete: start.verificationUriComplete,
-        userCode: start.userCode,
-        expiresInSeconds: start.expiresInSeconds,
-        intervalSeconds: start.intervalSeconds,
-        deviceCode: start.deviceCode,
-      };
+      return await elevenlabs.recentTakes();
     } catch (err) {
       return reply.code(502).send({ error: String(err instanceof Error ? err.message : err) });
     }
-  });
-
-  app.post<{ Body: { deviceCode: string } }>("/api/connections/invideo/device-poll", async (req, reply) => {
-    const start = pendingDeviceAuth.get(req.body.deviceCode);
-    if (!start) return reply.code(404).send({ error: "unknown_device_code" });
-    const result = await pollDeviceToken(start);
-    if (result.status === "authorized" || result.status === "denied" || result.status === "expired") {
-      pendingDeviceAuth.delete(req.body.deviceCode);
-    }
-    return result;
   });
 
   app.get("/api/connections/elevenlabs/voices", async (_req, reply) => {

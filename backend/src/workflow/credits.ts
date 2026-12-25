@@ -7,15 +7,13 @@ interface CreditableAsset {
   license_json: string | null;
 }
 
-/** A deduplicated, human-readable credits section for the owner's publication description.
- * InVideo-licensed stock needs no public per-clip credit line under its own license, so it's
- * excluded; Pixabay/Coverr/Pexels each require (or recommend) visible attribution. */
+/** Deduplicated footage credits, ready to paste into the video's description. */
 export function buildCreditsSection(db: Database.Database, episodeId: string): string {
   const rows = db
     .prepare(
       `SELECT a.provider, a.creator, a.source_page_url, a.license_json
        FROM assets a JOIN scenes s ON s.asset_id = a.id
-       WHERE s.episode_id = ? AND a.provider IN ('pixabay', 'coverr', 'pexels')`
+       WHERE s.episode_id = ? AND a.provider IN ('pixabay', 'coverr')`
     )
     .all(episodeId) as CreditableAsset[];
 

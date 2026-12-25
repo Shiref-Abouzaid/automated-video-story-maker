@@ -22,11 +22,9 @@ const FORBIDDEN_OPENING_PATTERNS: RegExp[] = [
   /هنحكيلك|هنحكي\s*اليوم|في\s*الحلقة\s*دي|معاكم\s*اليوم/,
 ];
 
-// The protagonist's second-person hook ("إنت"/"انت"/"أنت", optionally with the feminine
-// "ي" or plural "وا" suffix) must appear as a standalone word near the very start of the
-// first scene — bounded by whitespace/quotes/string edges, not \b (see note above), so it
-// doesn't false-match the unrelated word "كانت" ("was"), which contains "انت" as a substring.
-const SECOND_PERSON_OPENING = /^.{0,20}(^|[\s"«])[اأإ]نت(ي|وا)?([\s.,!؟،"»]|$)/;
+// The first scene must speak to the listener: "إنت", or a second-person verb ("بتفتح", "هتهرب"),
+// or a word ending in "ك" ("عينيك"). The owner's own episodes often open without the word "إنت".
+const SECOND_PERSON = /(^|[^\p{L}\p{M}])([اأإ]نت(ي|وا|و)?|[بهح]ت\p{L}[\p{L}\p{M}]+|\p{L}[\p{L}\p{M}]+ك)(?![\p{L}\p{M}])/u;
 
 export function validateScriptNumbers(sceneTexts: { index: number; text: string }[]): ScriptValidationIssue[] {
   const issues: ScriptValidationIssue[] = [];
@@ -55,11 +53,11 @@ export function validateOpeningStyle(firstSceneText: string): ScriptValidationIs
       });
     }
   }
-  if (!SECOND_PERSON_OPENING.test(normalized)) {
+  if (!SECOND_PERSON.test(normalized)) {
     issues.push({
       kind: "missing_second_person_opening",
       sceneIndex: 0,
-      detail: "المشهد الأول لازم يبدأ فورًا بصيغة إنت من منظور البطل",
+      detail: "المشهد الأول لازم يكلم المستمع كأنه هو البطل (إنت، بتفتح، عينيك)",
     });
   }
   return issues;

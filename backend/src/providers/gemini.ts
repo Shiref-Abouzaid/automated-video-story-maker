@@ -1,7 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { env } from "../config/env.js";
 import { ProviderError, type ProviderStatusReport } from "./types.js";
-import { estimateGeminiCostUsd, estimateTokens, GEMINI_PRICING_SOURCE, GEMINI_PRICING_VERIFIED_AT } from "./pricing.js";
+import { estimateGeminiCostUsd, GEMINI_PRICING_SOURCE, GEMINI_PRICING_VERIFIED_AT } from "./pricing.js";
 import * as fixtures from "../fixtures/gemini.fixtures.js";
 
 export interface Citation {
@@ -29,6 +29,19 @@ function client(): GoogleGenAI {
     throw new ProviderError("gemini", "auth", "GEMINI_API_KEY is not configured", false, "Set GEMINI_API_KEY in .env");
   }
   return new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+}
+
+/** Gemini answers 503 when it's busy. Tries three times in total, then reports the real error. */
+async function withRetry<T>(call: () => Promise<T>): Promise<T> {
+  for (const waitMs of [3_000, 10_000]) {
+    try {
+      return await call();
+    } catch (err) {
+      if (!/\b503\b|UNAVAILABLE|fetch failed/i.test(String(err))) throw err;
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+  }
+  return call();
 }
 
 export function isConfigured(): boolean {
@@ -85,11 +98,11 @@ export async function groundedResearch(query: string): Promise<GroundedResearchR
     return { ...fixtures.groundedResearchFixture(query), fixture: true };
   }
   const ai = client();
-  const res = await ai.models.generateContent({
+  const res = await withRetry(() => ai.models.generateContent({
     model: env.GEMINI_RESEARCH_MODEL,
     contents: query,
     config: { tools: [{ googleSearch: {} }] } as never,
-  });
+  }));
   const text = res.text ?? "";
   const candidate = res.candidates?.[0] as
     | { groundingMetadata?: { groundingChunks?: { web?: { uri?: string; title?: string } }[]; groundingSupports?: { segment?: { startIndex?: number; endIndex?: number }; groundingChunkIndices?: number[] }[] } }
@@ -111,11 +124,11 @@ export async function extractStructured<T>(prompt: string, schema: object): Prom
     throw new ProviderError("gemini", "extract", "GEMINI_API_KEY is not configured", false, "Set GEMINI_API_KEY");
   }
   const ai = client();
-  const res = await ai.models.generateContent({
+  const res = await withRetry(() => ai.models.generateContent({
     model: env.GEMINI_WRITING_MODEL,
     contents: prompt,
     config: { responseMimeType: "application/json", responseSchema: schema } as never,
-  });
+  }));
   const text = res.text ?? "{}";
   return { data: JSON.parse(text) as T, fixture: false };
 }
@@ -125,39 +138,10 @@ export async function writeNarration(prompt: string, schema: object): Promise<{ 
     return { data: fixtures.narrationFixture(), fixture: true };
   }
   const ai = client();
-  const res = await ai.models.generateContent({
+  const res = await withRetry(() => ai.models.generateContent({
     model: env.GEMINI_WRITING_MODEL,
     contents: prompt,
     config: { responseMimeType: "application/json", responseSchema: schema } as never,
-  });
+  }));
   return { data: JSON.parse(res.text ?? "{}"), fixture: false };
-}
-
-export interface VisionInspectionInput {
-  base64: string;
-  mimeType: string;
-  prompt: string;
-  schema: object;
-}
-
-export async function inspectImage(input: VisionInspectionInput): Promise<{ data: unknown; fixture: boolean }> {
-  if (!isConfigured()) {
-    return { data: fixtures.visionInspectionFixture(), fixture: true };
-  }
-  const ai = client();
-  const res = await ai.models.generateContent({
-    model: env.GEMINI_VISION_MODEL,
-    contents: [
-      {
-        role: "user",
-        parts: [{ text: input.prompt }, { inlineData: { data: input.base64, mimeType: input.mimeType } }],
-      },
-    ],
-    config: { responseMimeType: "application/json", responseSchema: input.schema } as never,
-  });
-  return { data: JSON.parse(res.text ?? "{}"), fixture: false };
-}
-
-export function estimateTokenCount(text: string): number {
-  return estimateTokens(text);
 }

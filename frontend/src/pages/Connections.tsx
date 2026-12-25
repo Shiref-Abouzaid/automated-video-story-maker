@@ -1,15 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type ConnectionsResponse, type StockTestSearchResult } from "../api/client";
 import StatusBadge from "../components/StatusBadge";
 
 const PROVIDER_LABELS: Record<string, string> = {
-  gemini: "Gemini (بحث وكتابة ورؤية)",
+  gemini: "Gemini (بحث وكتابة)",
   youtube: "YouTube Data API",
   elevenlabs: "ElevenLabs (الصوت)",
-  pexels: "Pexels (اختياري)",
-  pixabay: "Pixabay (مخزون فيديو احتياطي)",
-  coverr: "Coverr (مخزون فيديو احتياطي، مجاني)",
-  invideo: "InVideo (المونتاج والتصدير)",
+  pixabay: "Pixabay (لقطات فيديو)",
+  coverr: "Coverr (لقطات فيديو)",
 };
 
 const STOCK_TEST_PROVIDERS = ["pixabay", "coverr"] as const;
@@ -17,9 +15,6 @@ const STOCK_TEST_PROVIDERS = ["pixabay", "coverr"] as const;
 export default function Connections() {
   const [connections, setConnections] = useState<ConnectionsResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [deviceAuth, setDeviceAuth] = useState<{ verificationUriComplete?: string; verificationUri: string; userCode: string; deviceCode: string; intervalSeconds: number } | null>(null);
-  const [deviceStatus, setDeviceStatus] = useState<string | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [stockTests, setStockTests] = useState<Record<string, StockTestSearchResult | { error: string } | undefined>>({});
   const [stockTesting, setStockTesting] = useState<Record<string, boolean>>({});
 
@@ -46,25 +41,7 @@ export default function Connections() {
 
   useEffect(() => {
     void refresh();
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
   }, []);
-
-  async function startInvideoAuth() {
-    const start = await api.invideoDeviceStart();
-    setDeviceAuth(start);
-    setDeviceStatus("pending");
-    if (pollRef.current) clearInterval(pollRef.current);
-    pollRef.current = setInterval(async () => {
-      const r = await api.invideoDevicePoll(start.deviceCode);
-      setDeviceStatus(r.status);
-      if (r.status === "authorized" || r.status === "denied" || r.status === "expired") {
-        if (pollRef.current) clearInterval(pollRef.current);
-        if (r.status === "authorized") void refresh();
-      }
-    }, start.intervalSeconds * 1000);
-  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -85,6 +62,11 @@ export default function Connections() {
               </div>
               {status.lastError && <p className="mt-1 text-xs text-red-400 break-all">{status.lastError}</p>}
               {status.lastCheckedAt && <p className="mt-1 text-xs text-zinc-500">آخر فحص: {new Date(status.lastCheckedAt).toLocaleString("ar-EG")}</p>}
+              {key === "elevenlabs" && Boolean(status.details.voiceName) && (
+                <p className="mt-1 text-xs text-zinc-400" dir="ltr">
+                  {String(status.details.voiceName)} · {String(status.details.modelId)} · {status.details.voiceSettings ? JSON.stringify(status.details.voiceSettings) : "settings unreadable with this key"}
+                </p>
+              )}
               {(STOCK_TEST_PROVIDERS as readonly string[]).includes(key) && (
                 <div className="mt-3">
                   <button
@@ -121,26 +103,6 @@ export default function Connections() {
                           );
                         })()
                       )}
-                    </div>
-                  )}
-                </div>
-              )}
-              {key === "invideo" && (status.state === "unauthorized" || status.state === "missing") && (
-                <div className="mt-3">
-                  {!deviceAuth ? (
-                    <button onClick={startInvideoAuth} className="rounded bg-violet-600 px-3 py-1.5 text-sm">
-                      ابدأ تفويض الحساب (device sign-in)
-                    </button>
-                  ) : (
-                    <div className="text-sm">
-                      <p>
-                        افتح{" "}
-                        <a href={deviceAuth.verificationUriComplete ?? deviceAuth.verificationUri} target="_blank" rel="noreferrer" className="text-violet-400 underline">
-                          {deviceAuth.verificationUriComplete ?? deviceAuth.verificationUri}
-                        </a>{" "}
-                        وأدخل الكود: <code className="rounded bg-black/40 px-1.5 py-0.5">{deviceAuth.userCode}</code>
-                      </p>
-                      <p className="mt-1 text-xs text-zinc-500">الحالة: {deviceStatus}</p>
                     </div>
                   )}
                 </div>
