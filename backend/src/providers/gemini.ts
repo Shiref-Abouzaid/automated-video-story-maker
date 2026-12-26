@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, MediaResolution, ThinkingLevel } from "@google/genai";
 import { env } from "../config/env.js";
 import { ProviderError, type ProviderStatusReport } from "./types.js";
 import { estimateGeminiCostUsd, GEMINI_PRICING_SOURCE, GEMINI_PRICING_VERIFIED_AT } from "./pricing.js";
@@ -144,4 +144,15 @@ export async function writeNarration(prompt: string, schema: object): Promise<{ 
     config: { responseMimeType: "application/json", responseSchema: schema } as never,
   }));
   return { data: JSON.parse(res.text ?? "{}"), fixture: false };
+}
+
+/** Judges several pictures in one call. Low resolution keeps it to a fraction of a cent. */
+export async function reviewImages<T>(prompt: string, images: { label: string; mimeType: string; data: string }[], schema: object): Promise<{ data: T }> {
+  const ai = client();
+  const res = await withRetry(() => ai.models.generateContent({
+    model: env.GEMINI_WRITING_MODEL,
+    contents: [{ role: "user", parts: [{ text: prompt }, ...images.flatMap(({ label, mimeType, data }) => [{ text: label }, { inlineData: { mimeType, data } }])] }],
+    config: { responseMimeType: "application/json", responseSchema: schema, mediaResolution: MediaResolution.MEDIA_RESOLUTION_LOW, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } as never,
+  }));
+  return { data: JSON.parse(res.text ?? "{}") as T };
 }

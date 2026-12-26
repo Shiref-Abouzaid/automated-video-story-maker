@@ -59,6 +59,7 @@ export interface ScriptSegment {
   canonicalText: string;
   visualIntent?: string;
   searchTerms?: string[];
+  archiveQuery?: string;
 }
 
 /** Speaks the approved script once and lays out one timed scene per segment. */
@@ -88,6 +89,7 @@ export async function runVoice(db: Database.Database, episodeId: string, segment
         speechText: spoken[i]!,
         visualIntent: seg.visualIntent,
         searchTerms: seg.searchTerms,
+        archiveQuery: seg.archiveQuery,
       })
     );
   }

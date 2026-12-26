@@ -81,22 +81,19 @@ export function deriveBoundedQueries(input: VisualQueryInput, maxQueries = 4): s
   const queries: string[] = [];
   const seen = new Set<string>();
 
-  // Takes the FIRST two content words as the specific query, and the second of that pair
-  // (typically the head noun in a short English phrase, e.g. "prison rooftop" -> "rooftop")
-  // as the broader single-word fallback — a heuristic, not real parsing.
+  const broader: string[] = [];
+
+  // Takes the FIRST two content words as the specific query. The second of the pair (typically
+  // the head noun, "prison rooftop" -> "rooftop") is kept as a broader fallback, used only after
+  // every specific query: "rope" alone finds jump ropes.
   function addFromWords(words: string[]) {
-    if (words.length === 0) return;
     const pair = words.slice(0, 2);
-    const pairStr = pair.join(" ");
-    if (!seen.has(pairStr)) {
-      seen.add(pairStr);
-      queries.push(pairStr);
+    const query = pair.join(" ");
+    if (query && !seen.has(query)) {
+      seen.add(query);
+      queries.push(query);
     }
-    const single = pair.length === 2 ? pair[1]! : pair[0]!;
-    if (!seen.has(single)) {
-      seen.add(single);
-      queries.push(single);
-    }
+    if (pair.length === 2) broader.push(pair[1]!);
   }
 
   for (const hint of input.searchTermsHint ?? []) {
@@ -106,7 +103,8 @@ export function deriveBoundedQueries(input: VisualQueryInput, maxQueries = 4): s
     addFromWords(words);
   }
 
-  if (queries.length < maxQueries && input.visualIntent) {
+  // A sentence yields clumsy pairs ("lone tiny"), so it only stands in for missing hints.
+  if (queries.length < 2 && input.visualIntent) {
     addFromWords(contentWords(input.visualIntent));
   }
 
@@ -116,5 +114,5 @@ export function deriveBoundedQueries(input: VisualQueryInput, maxQueries = 4): s
     addFromWords(contentWords(input.canonicalText));
   }
 
-  return queries.slice(0, maxQueries);
+  return [...queries, ...new Set(broader.filter((w) => !seen.has(w)))].slice(0, maxQueries);
 }

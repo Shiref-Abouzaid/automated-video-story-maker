@@ -15,7 +15,8 @@ export interface PricingSnapshot {
 }
 
 export const GEMINI_PRICING: Record<string, { inputPerMTokUsd: number; outputPerMTokUsd: number }> = {
-  "gemini-3.8-flash": { inputPerMTokUsd: 0.75, outputPerMTokUsd: 3.75 },
+  // Google doubles this on 2027-01-01 (read on aistudio.google.com/docs/pricing, 2026-12-26).
+  "gemini-3.8-flash": Date.now() < Date.UTC(2027, 0, 1) ? { inputPerMTokUsd: 0.75, outputPerMTokUsd: 3.75 } : { inputPerMTokUsd: 1.5, outputPerMTokUsd: 7.5 },
   "gemini-3.6-flash": { inputPerMTokUsd: 0.75, outputPerMTokUsd: 3.75 },
   "gemini-3.5-flash-lite": { inputPerMTokUsd: 0.3, outputPerMTokUsd: 2.5 },
   "gemini-3.1-flash-lite": { inputPerMTokUsd: 0.25, outputPerMTokUsd: 1.5 },

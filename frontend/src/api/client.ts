@@ -35,6 +35,7 @@ export interface Episode {
   script_hash: string | null;
   approved_at: string | null;
   error_json: string | null;
+  video_outdated?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -67,6 +68,8 @@ export interface Scene {
   status: string;
   flag_reason: string | null;
   provider: string | null;
+  kind: "video" | "image" | null;
+  creator: string | null;
   source_page_url: string | null;
   clipUrl: string | null;
 }
@@ -76,6 +79,13 @@ export interface PronunciationNote {
   word: string;
   alias: string;
   notes: string | null;
+}
+
+export interface PublishKit {
+  titles: string[];
+  description: string;
+  tags: string[];
+  thumbnails: { headline: string; position: "top" | "bottom"; url: string }[];
 }
 
 export interface VoiceTake {
@@ -119,10 +129,18 @@ export const api = {
   completeScope: (id: string, input: { targetDurationSeconds?: number; aspectRatio?: "16:9" | "9:16" }) =>
     request<Episode>(`/episodes/${id}/scope`, { method: "PATCH", body: JSON.stringify(input) }),
   approveEpisode: (id: string) => request<Episode>(`/episodes/${id}/approve`, { method: "POST" }),
+  deleteEpisode: (id: string) => request<void>(`/episodes/${id}`, { method: "DELETE" }),
   cancelEpisode: (id: string) => request<Episode>(`/episodes/${id}/cancel`, { method: "POST" }),
   resumeEpisode: (id: string) => request<Episode>(`/episodes/${id}/resume`, { method: "POST" }),
   replaceScene: (id: string, sceneId: string, query?: string) =>
-    request<Episode>(`/episodes/${id}/scenes/${sceneId}/replace`, { method: "POST", body: JSON.stringify({ query: query || undefined }) }),
+    request<{ ok: true }>(`/episodes/${id}/scenes/${sceneId}/replace`, { method: "POST", body: JSON.stringify({ query: query || undefined }) }),
+  renderVideo: (id: string) => request<Episode>(`/episodes/${id}/render`, { method: "POST" }),
+  saveScript: (id: string, lines: string[]) =>
+    request<Episode>(`/episodes/${id}/script`, { method: "PATCH", body: JSON.stringify({ segments: lines.map((canonicalText) => ({ canonicalText })) }) }),
+  publishKit: (id: string) => request<{ kit: PublishKit | null }>(`/episodes/${id}/publish-kit`),
+  makePublishKit: (id: string) => request<{ kit: PublishKit }>(`/episodes/${id}/publish-kit`, { method: "POST" }),
+  redrawThumbnail: (id: string, index: number, change: { headline?: string; position?: "top" | "bottom"; nextPicture?: boolean }) =>
+    request<{ kit: PublishKit }>(`/episodes/${id}/publish-kit/thumbnails/${index}`, { method: "POST", body: JSON.stringify(change) }),
   regenerateVoice: (id: string) => request<Episode>(`/episodes/${id}/regenerate-voice`, { method: "POST" }),
   voiceTake: (id: string) => request<{ take: VoiceTake | null; currentModel: string }>(`/episodes/${id}/voice`),
   scenes: (id: string) => request<Scene[]>(`/episodes/${id}/scenes`),

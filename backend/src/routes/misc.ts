@@ -54,7 +54,7 @@ export default async function miscRoutes(app: FastifyInstance) {
       db
         .prepare(
           `SELECT s.id, s.segment_index, s.canonical_text, s.speech_text, s.visual_intent, s.search_terms_json, s.start_ms, s.end_ms, s.status, s.flag_reason,
-                  a.provider, a.local_path, a.source_page_url
+                  a.provider, a.kind, a.creator, a.local_path, a.source_page_url
            FROM scenes s LEFT JOIN assets a ON a.id = s.asset_id WHERE s.episode_id = ? ORDER BY s.segment_index ASC`
         )
         .all(req.params.id) as { local_path: string | null }[]
@@ -105,7 +105,7 @@ export default async function miscRoutes(app: FastifyInstance) {
       } catch {
         return [];
       }
-      return entries.filter((name) => !(prefix === "" && name === "render")).flatMap((name) => {
+      return entries.filter((name) => !(prefix === "" && (name === "render" || name === "publish"))).flatMap((name) => {
         const full = join(dir, name);
         const rel = `${prefix}/${name}`;
         const st = statSync(full);

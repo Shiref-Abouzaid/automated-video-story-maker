@@ -17,7 +17,25 @@ const FONT = join(dirname(fileURLToPath(import.meta.url)), "../../assets/fonts/T
 
 interface Shot {
   file: string;
+  still: boolean;
   frames: number;
+}
+
+/**
+ * A slow zoom over a photo. The whole photo stays visible over a dim blurred copy of itself, since
+ * filling a vertical frame from an old landscape photo would cut people out of it. Zooming happens
+ * at double size because FFmpeg moves whole pixels, which would shake at normal size.
+ */
+export function stillFilter(w: number, h: number, frames: number, zoomOut: boolean): string {
+  const [W, H] = [w * 2, h * 2];
+  const zoom = zoomOut ? `1.12-0.12*on/${frames}` : `1+0.12*on/${frames}`;
+  return (
+    `[0:v]split[a][b];` +
+    `[a]scale=${w / 4}:${h / 4}:force_original_aspect_ratio=increase,crop=${w / 4}:${h / 4},gblur=sigma=12,eq=brightness=-0.12,scale=${W}:${H},setsar=1[bg];` +
+    `[b]scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fg];` +
+    `[bg][fg]overlay=(W-w)/2:(H-h)/2,` +
+    `zoompan=z='${zoom}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=${frames}:s=${w}x${h}:fps=${FPS},setsar=1,format=yuv420p`
+  );
 }
 
 /**
@@ -53,7 +71,7 @@ export async function renderVideo(
     if (!asset?.local_path || !existsSync(asset.local_path)) throw new Error(`مشهد ${i + 1} مالوش لقطة محفوظة على الجهاز`);
     const frames = frameAt(i + 1) - frameAt(i);
     if (!(frames > 0)) throw new Error(`توقيت مشهد ${i + 1} غلط`);
-    shots.push({ file: resolve(asset.local_path), frames });
+    shots.push({ file: resolve(asset.local_path), still: asset.kind === "image", frames });
   }
 
   const { widthPx: w, heightPx: h } = RESOLUTIONS[aspect];
@@ -69,8 +87,9 @@ export async function renderVideo(
     if (!existsSync(join(work, part))) {
       await ffmpeg(
         [
-          "-stream_loop", "-1", "-i", shot.file,
-          "-vf", `fps=${FPS},scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,format=yuv420p`,
+          ...(shot.still
+            ? ["-i", shot.file, "-filter_complex", stillFilter(w, h, shot.frames, n % 2 === 1)]
+            : ["-stream_loop", "-1", "-i", shot.file, "-vf", `fps=${FPS},scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,format=yuv420p`]),
           "-frames:v", String(shot.frames),
           "-an", "-map_metadata", "-1", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-video_track_timescale", "15360",
           `tmp-${part}`,

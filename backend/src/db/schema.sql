@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS scenes (
   end_ms INTEGER,
   visual_intent TEXT,
   search_terms_json TEXT,
-  constraints_json TEXT, -- {"rejected": ["provider:id"]}: clips the owner swapped out
+  archive_query TEXT, -- Wikimedia searches for a real photo, exact|broader; '' when a generic shot fits better
+  constraints_json TEXT, -- {"rejected": ["provider:id"]}: clips the owner turned down, plus "next": judged runners-up
   asset_id TEXT,
   crop_motion_json TEXT,
   status TEXT NOT NULL DEFAULT 'pending', -- pending | sourced | flagged | approved
@@ -99,7 +100,7 @@ CREATE INDEX IF NOT EXISTS idx_scenes_episode ON scenes(episode_id);
 
 CREATE TABLE IF NOT EXISTS assets (
   id TEXT PRIMARY KEY,
-  provider TEXT NOT NULL, -- pixabay | coverr (invideo_stock on old rows)
+  provider TEXT NOT NULL, -- pixabay | coverr | wikimedia (invideo_stock on old rows)
   provider_asset_id TEXT,
   kind TEXT NOT NULL, -- video | image
   local_path TEXT,

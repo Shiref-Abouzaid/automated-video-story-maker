@@ -46,8 +46,14 @@ export const SCRIPT_SCHEMA = {
               "Each query must name a concrete visible subject or action (e.g. 'prison cell', 'fishing boat', 'ocean'), never the narration, a date, a " +
               "name, a place, a monetary amount, or words like 'fact', 'check', 'claim', 'story'. Never concatenate words into one long phrase.",
           },
+          archiveQuery: {
+            type: "string",
+            description:
+              "1-3 English searches for a real historical photo on Wikimedia Commons, separated by |, from exact to broad: the actual person, ship, place or event by name, then the same kind of thing from that time " +
+              "(e.g. 'Poon Lim|life raft 1942|merchant ship sinking'). Empty string when a generic shot suits the line better.",
+          },
         },
-        required: ["canonicalText", "visualIntent", "searchTerms"],
+        required: ["canonicalText", "visualIntent", "searchTerms", "archiveQuery"],
       },
     },
     signatureLineIncluded: { type: "boolean" },

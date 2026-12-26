@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -8,7 +8,9 @@ import type { StockSearchOutcome, UnifiedStockCandidate } from "../src/providers
 
 // Only the network is faked: the clips are real files and FFmpeg really assembles them.
 const pixabay = vi.hoisted(() => ({ isConfigured: vi.fn(), searchVideos: vi.fn(), downloadCandidate: vi.fn(), checkConnection: vi.fn() }));
-const coverr = vi.hoisted(() => ({ isConfigured: vi.fn(), searchVideos: vi.fn(), downloadCandidate: vi.fn(), checkConnection: vi.fn() }));
+const coverr = vi.hoisted(() => ({ searchSeen: vi.fn(), isConfigured: vi.fn(), searchVideos: vi.fn(), downloadCandidate: vi.fn(), checkConnection: vi.fn() }));
+const wikimedia = vi.hoisted(() => ({ searchImages: vi.fn(), downloadCandidate: vi.fn(), fetchPreview: vi.fn() }));
+vi.mock("../src/providers/wikimedia.js", () => wikimedia);
 vi.mock("../src/providers/pixabay.js", () => pixabay);
 vi.mock("../src/providers/coverr.js", () => coverr);
 
@@ -55,8 +57,16 @@ afterAll(async () => {
 beforeEach(() => {
   speak.mockClear();
   for (const p of [pixabay, coverr]) for (const f of Object.values(p)) f.mockReset();
+  wikimedia.searchImages.mockReset().mockResolvedValue({ kind: "zero_results" });
+  wikimedia.downloadCandidate.mockReset().mockImplementation(async (_c: unknown, outDir: string, name: string) => {
+    mkdirSync(outDir, { recursive: true });
+    const to = join(outDir, `${name}.jpg`);
+    await ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=770x748:d=1", "-frames:v", "1", to]);
+    return to;
+  });
   pixabay.isConfigured.mockReturnValue(true);
   coverr.isConfigured.mockReturnValue(true);
+  coverr.searchSeen.mockReturnValue([]);
   pixabay.searchVideos.mockImplementation(async (_db: unknown, q: string) => found("pixabay", q));
   coverr.searchVideos.mockImplementation(async (_db: unknown, q: string) => found("coverr", q));
   pixabay.downloadCandidate.mockImplementation(save);
@@ -144,14 +154,14 @@ describe("when something goes wrong", () => {
     expect(speak).toHaveBeenCalledTimes(1);
   });
 
-  it("a rejected Pixabay key is asked once, reported, and Coverr does the whole episode", async () => {
+  it("a rejected Pixabay key is reported once and dropped, and Coverr does the whole episode", async () => {
     pixabay.searchVideos.mockResolvedValue({ kind: "integration_error", message: "HTTP 400: invalid key", retryable: false });
     const id = await start("9:16");
     await approve(id);
     expect((await settle(id)).status).toBe("ready");
-    expect(pixabay.searchVideos).toHaveBeenCalledTimes(1);
+    expect(pixabay.searchVideos.mock.calls.length).toBeLessThanOrEqual(3); // at most once per scene judged at the same time
     const log = getDb().prepare("SELECT message FROM job_events WHERE episode_id = ?").all(id) as { message: string }[];
-    expect(log.some((e) => e.message.includes("invalid key"))).toBe(true);
+    expect(log.filter((e) => e.message.includes("invalid key"))).toHaveLength(1);
   });
 
   it("falls to the next clip when a download is broken", async () => {
@@ -167,25 +177,154 @@ describe("when something goes wrong", () => {
   });
 });
 
-describe("swapping one clip", () => {
-  it("rebuilds with a different clip, leaving voice and other scenes alone", async () => {
+describe("changing one clip after the video is made", () => {
+  const clipId = (assetId: string | null) => (getDb().prepare("SELECT provider_asset_id AS p FROM assets WHERE id = ?").get(assetId) as { p: string }).p;
+  const outdated = async (id: string) => (await app.inject({ url: `/api/episodes/${id}` })).json().video_outdated as boolean;
+
+  it("swaps in place as often as asked, and rebuilds only when told to", async () => {
     const id = await start("9:16");
     await approve(id);
     await settle(id);
+    expect(await outdated(id)).toBe(false);
+    const made = statSync(exported(id, "9x16")).mtimeMs;
     const before = listScenes(getDb(), id);
     const url = `/api/episodes/${id}/scenes/${before[1]!.id}/replace`;
-    expect((await app.inject({ method: "POST", url, payload: { query: "سجن" } })).statusCode).toBe(400);
-    expect((await app.inject({ method: "POST", url, payload: {} })).statusCode).toBe(202);
-    expect((await settle(id)).status).toBe("ready");
-    const after = listScenes(getDb(), id);
-    const clipId = (assetId: string | null) => (getDb().prepare("SELECT provider_asset_id AS p FROM assets WHERE id = ?").get(assetId) as { p: string }).p;
-    expect(clipId(after[1]!.asset_id)).not.toBe(clipId(before[1]!.asset_id));
-    expect([after[0]!.asset_id, after[2]!.asset_id]).toEqual([before[0]!.asset_id, before[2]!.asset_id]);
-    expect(speak).toHaveBeenCalledTimes(1);
 
+    expect((await app.inject({ method: "POST", url, payload: { query: "سجن" } })).statusCode).toBe(400);
+    const seen = new Set([clipId(before[1]!.asset_id)]);
+    for (let n = 0; n < 3; n++) {
+      expect((await app.inject({ method: "POST", url, payload: {} })).statusCode).toBe(200);
+      seen.add(clipId(listScenes(getDb(), id)[1]!.asset_id));
+    }
+    expect(seen.size).toBe(4); // never shows the same clip twice
     await app.inject({ method: "POST", url, payload: { query: "stormy sea" } });
+    const after = listScenes(getDb(), id);
+    expect(clipId(after[1]!.asset_id)).toContain("stormy-sea");
+    expect([after[0]!.asset_id, after[2]!.asset_id]).toEqual([before[0]!.asset_id, before[2]!.asset_id]);
+    expect(getEpisode(getDb(), id)!.status).toBe("ready");
+    expect(statSync(exported(id, "9x16")).mtimeMs).toBe(made);
+    expect(await outdated(id)).toBe(true);
+
+    expect((await app.inject({ method: "POST", url: `/api/episodes/${id}/render` })).statusCode).toBe(202);
+    expect((await settle(id)).status).toBe("ready");
+    expect(statSync(exported(id, "9x16")).mtimeMs).toBeGreaterThan(made);
+    expect(await outdated(id)).toBe(false);
+    expect(speak).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the current clip when nothing else is found", async () => {
+    const id = await start("9:16");
+    await approve(id);
     await settle(id);
-    expect(clipId(listScenes(getDb(), id)[1]!.asset_id)).toContain("stormy-sea");
+    const scene = listScenes(getDb(), id)[0]!;
+    pixabay.searchVideos.mockResolvedValue({ kind: "zero_results" });
+    coverr.searchVideos.mockResolvedValue({ kind: "zero_results" });
+    const res = await app.inject({ method: "POST", url: `/api/episodes/${id}/scenes/${scene.id}/replace`, payload: { query: "nothing here" } });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().message).toContain("كلمة بحث مختلفة");
+    coverr.searchVideos.mockResolvedValue({ kind: "rate_limited" });
+    const limited = await app.inject({ method: "POST", url: `/api/episodes/${id}/scenes/${scene.id}/replace`, payload: { query: "sea" } });
+    expect(limited.json().message).toContain("coverr: وصل لحد البحث المجاني");
+    expect(listScenes(getDb(), id)[0]!.asset_id).toBe(scene.asset_id);
+    expect(await outdated(id)).toBe(false);
+  });
+
+  it("accepts an archive photo and renders it moving, full length", async () => {
+    const id = await start("9:16");
+    await approve(id);
+    await settle(id);
+    const photo = { ...hit("wikimedia", "77"), kind: "image", durationSeconds: 86_400 };
+    wikimedia.searchImages.mockResolvedValue({ kind: "selected", candidate: photo, allCandidates: [photo] });
+    const scene = listScenes(getDb(), id)[0]!;
+    const before = await probeMedia(exported(id, "9x16"));
+    expect((await app.inject({ method: "POST", url: `/api/episodes/${id}/scenes/${scene.id}/replace`, payload: { query: "Desmond Doss" } })).statusCode).toBe(200);
+    await app.inject({ method: "POST", url: `/api/episodes/${id}/render` });
+    expect((await settle(id)).error_json).toBeNull();
+    const info = await probeMedia(exported(id, "9x16"));
+    expect([info.widthPx, info.heightPx]).toEqual([1080, 1920]);
+    expect(info.durationSeconds).toBeCloseTo(before.durationSeconds, 1);
+    expect((await app.inject({ url: `/api/episodes/${id}/credits` })).json().text).toContain("Video by 77");
+  });
+});
+
+describe("editing the story before it is made", () => {
+  it("speaks the edited lines, keeps pictures planned for untouched ones, and refuses a broken rule", async () => {
+    const id = await start("9:16");
+    const lines = [SCRIPT.segments[0]!.canonicalText, "بتحفر الحيطة بمعلقة صغيرة كل ليلة."];
+    const patch = (texts: string[]) => app.inject({ method: "PATCH", url: `/api/episodes/${id}/script`, payload: { segments: texts.map((canonicalText) => ({ canonicalText })) } });
+    await patch([...lines, "وده كان سنة 1962."]);
+    const refused = await approve(id);
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().message).toContain("1962");
+    expect(getEpisode(getDb(), id)!.stage).toBe("AWAITING_SCRIPT_APPROVAL");
+
+    await patch(lines);
+    await approve(id);
+    await settle(id);
+    expect(speak.mock.lastCall![0]).toBe(lines.join(" "));
+    const scenes = listScenes(getDb(), id);
+    expect(scenes.map((s) => s.canonical_text)).toEqual(lines);
+    expect(scenes[0]!.visual_intent).toBe("prison cell");
+    expect(scenes[1]!.visual_intent).toBeNull(); // planned by Gemini when a key is set
+  });
+});
+
+describe("deleting a story", () => {
+  const remove = (id: string) => app.inject({ method: "DELETE", url: `/api/episodes/${id}` });
+
+  it("removes its rows and files, and nothing of any other story", async () => {
+    const [gone, kept] = [await start("9:16"), await start("9:16")];
+    for (const id of [gone, kept]) {
+      await approve(id);
+      await settle(id);
+    }
+    await vi.waitFor(async () => expect((await remove(gone)).statusCode).toBe(204));
+    expect(getEpisode(getDb(), gone)).toBeUndefined();
+    expect(existsSync(join(env.DATA_DIR, "episodes", gone))).toBe(false);
+    expect(readdirSync(join(env.DATA_DIR, "exports")).filter((f) => f.startsWith(gone))).toEqual([]);
+    for (const table of ["scenes", "checkpoints", "job_events", "provider_requests"]) {
+      expect(getDb().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE episode_id = ?`).get(gone)).toEqual({ n: 0 });
+    }
+    expect(existsSync(exported(kept, "9x16"))).toBe(true);
+    expect(listScenes(getDb(), kept)).toHaveLength(3);
+    expect((await remove(gone)).statusCode).toBe(404);
+  });
+
+  it("deletes one that only waits for approval", async () => {
+    expect((await remove(await start("9:16"))).statusCode).toBe(204);
+  });
+
+  it("deletes a stuck story, lets the next one run, and leaves no files if the stuck work wakes up", async () => {
+    const stuck = await start("9:16");
+    let wake = () => {};
+    const asleep = new Promise<void>((r) => (wake = r));
+    pixabay.downloadCandidate.mockImplementationOnce(async (c: UnifiedStockCandidate, outDir: string, name: string) => {
+      await asleep;
+      return save(c, outDir, name);
+    });
+    await approve(stuck);
+    await vi.waitFor(() => expect(pixabay.downloadCandidate).toHaveBeenCalled(), 10_000);
+
+    expect((await remove(stuck)).statusCode).toBe(204);
+    expect(getEpisode(getDb(), stuck)).toBeUndefined();
+    const next = await start("9:16");
+    await approve(next);
+    expect((await settle(next)).status).toBe("ready");
+
+    wake();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(existsSync(join(env.DATA_DIR, "episodes", stuck))).toBe(false);
+    expect(getEpisode(getDb(), stuck)).toBeUndefined();
+  });
+
+  it("stops the assembly when deleted in the middle of it", async () => {
+    const id = await start("9:16");
+    await approve(id);
+    await vi.waitFor(() => expect(getEpisode(getDb(), id)!.stage).toBe("EDIT"), { timeout: 20_000, interval: 5 });
+    expect((await remove(id)).statusCode).toBe(204);
+    await new Promise((r) => setTimeout(r, 2000));
+    expect(existsSync(join(env.DATA_DIR, "episodes", id))).toBe(false);
+    expect(readdirSync(join(env.DATA_DIR, "exports")).filter((f) => f.startsWith(id))).toEqual([]);
   });
 });
 

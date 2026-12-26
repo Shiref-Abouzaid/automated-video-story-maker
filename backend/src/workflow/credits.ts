@@ -13,7 +13,7 @@ export function buildCreditsSection(db: Database.Database, episodeId: string): s
     .prepare(
       `SELECT a.provider, a.creator, a.source_page_url, a.license_json
        FROM assets a JOIN scenes s ON s.asset_id = a.id
-       WHERE s.episode_id = ? AND a.provider IN ('pixabay', 'coverr')`
+       WHERE s.episode_id = ? AND a.provider IN ('pixabay', 'coverr', 'wikimedia')`
     )
     .all(episodeId) as CreditableAsset[];
 

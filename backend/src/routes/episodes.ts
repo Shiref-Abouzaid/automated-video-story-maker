@@ -1,12 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { env } from "../config/env.js";
-import { createEpisode, getEpisode, listEpisodes, updateEpisode, deleteScenesForEpisode, getAsset, getScene, updateScene } from "../db/repo.js";
+import { createEpisode, getEpisode, listEpisodes, updateEpisode, deleteScenesForEpisode, getScene } from "../db/repo.js";
 import { enqueueEpisode } from "../workflow/runner.js";
+import { removeFiles, removeStory } from "../workflow/remove.js";
 import { subscribeEpisode } from "../workflow/events.js";
 import { archiveTake, readTake, scriptHash } from "../workflow/voice.js";
-import { rejectedClips } from "../workflow/assets.js";
-import { deriveBoundedQueries } from "../util/visualQuery.js";
+import { swapClip, videoOutdated } from "../workflow/assets.js";
+import { validateScriptForVoice } from "../workflow/writing.js";
 import { getDb } from "../db/client.js";
 
 // No default/fallback for either field: the owner must choose both before any project starts,
@@ -27,18 +28,34 @@ const ReplaceSceneBody = z.object({ query: z.string().max(60).optional() });
 
 const EditScriptBody = z.object({
   title: z.string().optional(),
-  segments: z.array(z.object({ canonicalText: z.string().min(1), visualIntent: z.string().optional(), searchTerms: z.array(z.string()).optional() })),
+  segments: z
+    .array(z.object({ canonicalText: z.string().trim().min(1), visualIntent: z.string().optional(), searchTerms: z.array(z.string()).optional(), archiveQuery: z.string().optional() }))
+    .min(1),
 });
 
 export default async function episodeRoutes(app: FastifyInstance) {
   const db = getDb();
+  const swapping = new Set<string>(); // episodes with a clip swap under way
 
   app.get("/api/episodes", async () => listEpisodes(db));
 
   app.get<{ Params: { id: string } }>("/api/episodes/:id", async (req, reply) => {
     const ep = getEpisode(db, req.params.id);
     if (!ep) return reply.code(404).send({ error: "not_found" });
-    return ep;
+    return { ...ep, video_outdated: videoOutdated(db, ep.id) };
+  });
+
+  /** Deletes the story with its voice, clips and videos, stopping it first if it is running. There is no undo. */
+  app.delete<{ Params: { id: string } }>("/api/episodes/:id", async (req, reply) => {
+    const ep = getEpisode(db, req.params.id);
+    if (!ep) return reply.code(404).send({ error: "not_found", message: "القصة دي اتمسحت قبل كده" });
+    try {
+      removeStory(db, ep.id);
+    } catch (err) {
+      req.log.warn(err);
+      return reply.code(409).send({ error: "file_in_use", message: "فيه ملف من القصة مفتوح في برنامج تاني. اقفله وجرّب تاني" });
+    }
+    return reply.code(204).send();
   });
 
   app.post("/api/episodes", async (req, reply) => {
@@ -88,7 +105,10 @@ export default async function episodeRoutes(app: FastifyInstance) {
     if (ep.stage !== "AWAITING_SCRIPT_APPROVAL") {
       return reply.code(409).send({ error: "not_awaiting_approval", stage: ep.stage });
     }
-    const text = ep.script_json ? JSON.parse(ep.script_json).segments.map((s: { canonicalText: string }) => s.canonicalText).join(" ") : "";
+    const segments = ep.script_json ? (JSON.parse(ep.script_json) as { segments: { canonicalText: string }[] }).segments : [];
+    const { issues } = validateScriptForVoice({ segments });
+    if (issues.length > 0) return reply.code(400).send({ error: "script_rules", message: `عدّل النص الأول: ${issues.map((i) => i.detail).join("، ")}` });
+    const text = segments.map((s) => s.canonicalText).join(" ");
     const hash = scriptHash(text);
     updateEpisode(db, ep.id, {
       stage: "VOICE",
@@ -108,18 +128,24 @@ export default async function episodeRoutes(app: FastifyInstance) {
   app.patch<{ Params: { id: string } }>("/api/episodes/:id/script", async (req, reply) => {
     const ep = getEpisode(db, req.params.id);
     if (!ep) return reply.code(404).send({ error: "not_found" });
+    if (ep.status === "active" && ep.stage !== "AWAITING_SCRIPT_APPROVAL") return reply.code(409).send({ error: "busy", message: "التنفيذ بدأ خلاص. استنى لما يخلص" });
     const body = EditScriptBody.parse(req.body);
     const text = body.segments.map((s) => s.canonicalText).join(" ");
     const hash = scriptHash(text);
     const wasApprovedOrBeyond = Boolean(ep.approved_script_hash) && ep.stage !== "AWAITING_SCRIPT_APPROVAL" && ep.stage !== "SCRIPT";
 
+    // Untouched lines keep their planned picture; new and reworded ones get a fresh plan later.
+    const old = JSON.parse(ep.script_json ?? "{}") as { title?: string; segments?: { canonicalText: string }[] };
+    const segments = body.segments.map((s) => ({ ...old.segments?.find((o) => o.canonicalText === s.canonicalText), ...s }));
     const fields: Record<string, unknown> = {
-      script_json: JSON.stringify({ title: body.title ?? JSON.parse(ep.script_json ?? "{}").title, segments: body.segments }),
+      script_json: JSON.stringify({ title: body.title ?? old.title, segments }),
       script_hash: hash,
       script_revision: ep.script_revision + 1,
     };
     if (wasApprovedOrBeyond && hash !== ep.approved_script_hash) {
       fields.stage = "AWAITING_SCRIPT_APPROVAL";
+      fields.status = "active";
+      fields.error_json = null;
       fields.approved_at = null;
       fields.approved_script_hash = null;
       deleteScenesForEpisode(db, ep.id);
@@ -147,29 +173,37 @@ export default async function episodeRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Swaps one scene's clip and rebuilds the video. Voice, script and every other scene stay as
-   * they are. An optional search word (English, like the stock sites expect) is tried first.
+   * Swaps one scene's clip in place and answers when the new one is ready to watch. The finished
+   * video is left as it is until /render. Search words are optional.
    */
   app.post<{ Params: { id: string; sceneId: string } }>("/api/episodes/:id/scenes/:sceneId/replace", async (req, reply) => {
     const ep = getEpisode(db, req.params.id);
     const scene = getScene(db, req.params.sceneId);
     if (!ep || !scene || scene.episode_id !== ep.id) return reply.code(404).send({ error: "not_found" });
-    if (ep.status === "active") return reply.code(409).send({ error: "busy", message: "الحلقة شغالة دلوقتي. استنى لما تخلص وبعدها بدّل" });
+    if (ep.status === "active" || !ep.aspect_ratio) return reply.code(409).send({ error: "busy", message: "الحلقة شغالة دلوقتي. استنى لما تخلص وبعدها غيّر" });
+    if (swapping.has(ep.id)) return reply.code(409).send({ error: "busy", message: "فيه لقطة بتتغير دلوقتي. استنى ثواني" });
     const query = ReplaceSceneBody.parse(req.body ?? {}).query?.trim();
-    if (query && deriveBoundedQueries({ canonicalText: "", searchTermsHint: [query] }).length === 0) {
+    if (query && !/[a-z]{3}/i.test(query)) {
       return reply.code(400).send({ error: "bad_query", message: "اكتب كلمة أو كلمتين بالإنجليزي لحاجة بتتشاف، زي: prison cell" });
     }
-    const terms = scene.search_terms_json ? (JSON.parse(scene.search_terms_json) as string[]) : [];
-    const old = scene.asset_id ? getAsset(db, scene.asset_id) : undefined;
-    const rejected = rejectedClips(scene);
-    if (old?.provider_asset_id) rejected.push(`${old.provider}:${old.provider_asset_id}`);
-    updateScene(db, scene.id, {
-      asset_id: null,
-      status: "pending",
-      flag_reason: null,
-      constraints_json: JSON.stringify({ rejected }),
-      search_terms_json: JSON.stringify(query ? [query, ...terms.filter((t) => t !== query)] : terms),
-    });
+    swapping.add(ep.id);
+    try {
+      const swap = await swapClip(db, ep.id, scene.id, ep.aspect_ratio, query);
+      if (swap.ok) return swap;
+      const why = swap.unavailable ? ` فيه مصادر مش شغالة دلوقتي (${swap.unavailable})` : " جرّب كلمة بحث مختلفة";
+      return reply.code(404).send({ error: "nothing_found", message: `مالقيتش لقطة تانية، فسبت اللي موجودة.${why}` });
+    } finally {
+      swapping.delete(ep.id);
+      if (!getEpisode(db, ep.id)) removeFiles(ep.id); // deleted while the new clip was downloading
+    }
+  });
+
+  /** Rebuilds the video with the clips chosen now. Runs on this machine and costs nothing. */
+  app.post<{ Params: { id: string } }>("/api/episodes/:id/render", async (req, reply) => {
+    const ep = getEpisode(db, req.params.id);
+    if (!ep) return reply.code(404).send({ error: "not_found" });
+    if (ep.status === "active" || swapping.has(ep.id)) return reply.code(409).send({ error: "busy", message: "استنى لما الشغل الحالي يخلص" });
+    if (!["READY", "ASSETS", "EDIT", "SHORTS"].includes(ep.stage)) return reply.code(409).send({ error: "too_early", message: "الحلقة لسه ماوصلتش للتركيب" });
     updateEpisode(db, ep.id, { stage: "ASSETS", status: "active", error_json: null });
     enqueueEpisode(ep.id);
     return reply.code(202).send(getEpisode(db, ep.id));

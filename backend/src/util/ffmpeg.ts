@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import ffmpegStatic from "ffmpeg-static";
 import { env } from "../config/env.js";
@@ -10,22 +10,34 @@ export function ffmpegBinary(): string {
   return bundled && existsSync(bundled) ? bundled : "ffmpeg";
 }
 
+const running = new Map<ChildProcess, string>();
+
+/** Kills FFmpeg work on any path containing this text, such as an episode id. */
+export function killFfmpeg(pathPart: string): void {
+  for (const [child, paths] of running) if (paths.includes(pathPart)) child.kill("SIGKILL");
+}
+
 function run(args: string[], cwd?: string): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegBinary(), ["-hide_banner", "-nostdin", ...args], { cwd, windowsHide: true });
+    running.set(child, [cwd ?? "", ...args].join("\n"));
     let stderr = "";
     child.stderr.on("data", (d: Buffer) => {
       stderr = (stderr + d.toString("utf8")).slice(-20_000);
     });
     child.stdout.resume();
-    child.on("error", (err: NodeJS.ErrnoException) =>
+    child.on("error", (err: NodeJS.ErrnoException) => {
+      running.delete(child);
       reject(
         err.code === "ENOENT"
           ? new Error("FFmpeg مش موجود. شغّل npm install تاني، أو نزّله وحط مساره في FFMPEG_PATH جوه backend/.env")
           : err
-      )
-    );
-    child.on("close", (code) => resolve({ code: code ?? -1, stderr }));
+      );
+    });
+    child.on("close", (code) => {
+      running.delete(child);
+      resolve({ code: code ?? -1, stderr });
+    });
   });
 }
 

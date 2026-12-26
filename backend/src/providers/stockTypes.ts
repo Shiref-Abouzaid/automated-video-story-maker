@@ -1,11 +1,12 @@
-/** One normalized shape across every stock video provider (Pixabay, Coverr). */
+/** One normalized shape across every stock video provider (Pixabay, Coverr, Wikimedia). */
 export interface UnifiedStockCandidate {
   provider: string;
+  kind?: "video" | "image"; // video when absent
   providerAssetId: string;
   sourcePageUrl?: string;
   title?: string;
   tags?: string[];
-  previewUrl?: string;
+  previewUrl?: string; // a still picture, for judging the clip without downloading it
   /** The full-quality file's URL, never a preview. */
   downloadRef: string;
   widthPx: number;
@@ -23,7 +24,7 @@ export interface UnifiedStockCandidate {
 export type StockSearchOutcome =
   | { kind: "not_configured" }
   | { kind: "integration_error"; message: string; retryable: boolean }
-  | { kind: "rate_limited"; retryAfterSeconds?: number }
+  | { kind: "rate_limited"; retryAfterSeconds?: number; detail?: string }
   | { kind: "zero_results" }
   | { kind: "no_suitable_candidates"; consideredCount: number }
   | { kind: "selected"; candidate: UnifiedStockCandidate; allCandidates: UnifiedStockCandidate[] };

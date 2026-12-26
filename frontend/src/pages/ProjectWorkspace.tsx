@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, subscribeEpisodeEvents, type Episode, type Scene, type VoiceTake } from "../api/client";
 import PronunciationNotes from "../components/PronunciationNotes";
+import PublishKitPanel from "../components/PublishKitPanel";
+import ScriptEditor from "../components/ScriptEditor";
 import StatusBadge from "../components/StatusBadge";
 
 interface Script {
@@ -39,21 +41,18 @@ function EpisodeDetail({ id }: { id: string }) {
   const [events, setEvents] = useState<{ stage: string; type: string; message: string; progressPct?: number; data?: Record<string, unknown> }[]>([]);
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [files, setFiles] = useState<{ path: string; url: string; sizeBytes: number }[]>([]);
-  const [credits, setCredits] = useState("");
   const [take, setTake] = useState<VoiceTake | null>(null);
   const [currentModel, setCurrentModel] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [approving, setApproving] = useState(false);
   const [scopeAspect, setScopeAspect] = useState<"16:9" | "9:16" | "">("");
   const [completingScope, setCompletingScope] = useState(false);
 
   async function load() {
     try {
-      const [ep, sc, fl, cr, vt] = await Promise.all([api.getEpisode(id), api.scenes(id), api.episodeFiles(id), api.episodeCredits(id), api.voiceTake(id)]);
+      const [ep, sc, fl, vt] = await Promise.all([api.getEpisode(id), api.scenes(id), api.episodeFiles(id), api.voiceTake(id)]);
       setEpisode(ep);
       setScenes(sc);
       setFiles(fl);
-      setCredits(cr.text);
       setTake(vt.take);
       setCurrentModel(vt.currentModel);
     } catch (err) {
@@ -79,18 +78,6 @@ function EpisodeDetail({ id }: { id: string }) {
       unsubscribe();
     };
   }, [id]);
-
-  async function onApprove() {
-    setApproving(true);
-    try {
-      await api.approveEpisode(id);
-      await load();
-    } catch (err) {
-      setError(String(err instanceof Error ? err.message : err));
-    } finally {
-      setApproving(false);
-    }
-  }
 
   async function onCompleteScope() {
     if (!scopeAspect) return;
@@ -163,13 +150,14 @@ function EpisodeDetail({ id }: { id: string }) {
 
       {error && <p className="text-sm text-red-400">{error}</p>}
 
-      {episode.stage === "AWAITING_SCRIPT_APPROVAL" && (
-        <div className="rounded border border-amber-500/40 bg-amber-500/10 p-4">
-          <p className="text-sm mb-3">النص جاهز للمراجعة. مفيش صوت أو مواد مدفوعة هتتعمل غير بعد الموافقة.</p>
-          <button onClick={onApprove} disabled={approving} className="rounded bg-emerald-600 px-4 py-2 text-sm font-medium disabled:opacity-50">
-            {approving ? "جاري التنفيذ..." : "موافق، نفّذ الفيديو"}
-          </button>
-        </div>
+      {episode.stage === "AWAITING_SCRIPT_APPROVAL" && episode.status === "active" && episode.aspect_ratio && script && (
+        <ScriptEditor
+          key={episode.script_hash}
+          episodeId={id}
+          targetSeconds={episode.target_seconds}
+          initial={script.segments.map((s) => s.canonicalText)}
+          onDone={load}
+        />
       )}
 
       {(episode.status === "paused_review" || episode.status === "failed") && episode.aspect_ratio && (
@@ -193,7 +181,7 @@ function EpisodeDetail({ id }: { id: string }) {
         </div>
       )}
 
-      {script && (
+      {script && episode.stage !== "AWAITING_SCRIPT_APPROVAL" && scenes.length === 0 && (
         <section className="rounded-lg border border-white/10 p-5">
           <h3 className="text-sm font-semibold mb-2">{script.title}</h3>
           <ol className="flex flex-col gap-2">
@@ -216,6 +204,15 @@ function EpisodeDetail({ id }: { id: string }) {
         </div>
       )}
 
+      {episode.video_outdated && episode.status !== "active" && (
+        <div className="sticky top-2 z-10 flex flex-wrap items-center justify-between gap-3 rounded border border-violet-500/50 bg-violet-950 p-4 text-sm">
+          <p>غيّرت لقطات، والفيديو لسه باللقطات القديمة. لما تخلص تغيير، ركّبه من جديد (مجاني).</p>
+          <button onClick={() => void act(() => api.renderVideo(id))} className="rounded bg-violet-600 px-4 py-2 font-medium">
+            ركّب الفيديو من جديد
+          </button>
+        </div>
+      )}
+
       {exports.length > 0 && (
         <section className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-5">
           <h3 className="text-sm font-semibold mb-3">الفيديو</h3>
@@ -229,14 +226,10 @@ function EpisodeDetail({ id }: { id: string }) {
               </div>
             ))}
           </div>
-          {credits && (
-            <div className="mt-4">
-              <p className="text-xs text-zinc-400 mb-1">حط السطور دي في وصف الفيديو:</p>
-              <pre className="whitespace-pre-wrap break-all rounded bg-black/30 p-3 text-xs" dir="ltr">{credits}</pre>
-            </div>
-          )}
         </section>
       )}
+
+      {episode.stage === "READY" && <PublishKitPanel episodeId={id} refreshKey={events.length} />}
 
       {hasVoice && <PronunciationNotes hint="بعد ما تضيف الكلمة، دوس «ولّد الصوت من جديد» عشان تتطبق على الحلقة دي. الحلقات الجاية هتاخدها لوحدها." />}
 
@@ -245,7 +238,7 @@ function EpisodeDetail({ id }: { id: string }) {
           <h3 className="text-sm font-semibold mb-3">المشاهد ({scenes.length})</h3>
           <ul className="flex flex-col gap-4">
             {scenes.map((scene) => (
-              <SceneRow key={scene.id} scene={scene} busy={episode.status === "active"} onReplace={(query) => act(() => api.replaceScene(id, scene.id, query))} />
+              <SceneRow key={scene.id} scene={scene} busy={episode.status === "active"} onReplace={async (query) => { await api.replaceScene(id, scene.id, query); await load(); }} />
             ))}
           </ul>
           {scenes[0]?.start_ms !== null && (
@@ -286,14 +279,36 @@ function EpisodeDetail({ id }: { id: string }) {
 
 function SceneRow({ scene, busy, onReplace }: { scene: Scene; busy: boolean; onReplace: (query: string) => Promise<void> }) {
   const [query, setQuery] = useState("");
+  const [changing, setChanging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const seconds = scene.start_ms !== null && scene.end_ms !== null ? ((scene.end_ms - scene.start_ms) / 1000).toFixed(1) : null;
+  const frame = "h-40 w-64 rounded border border-white/10 bg-black object-contain";
+
+  async function change() {
+    setChanging(true);
+    setError(null);
+    try {
+      await onReplace(query.trim());
+      setQuery("");
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err));
+    } finally {
+      setChanging(false);
+    }
+  }
+
   return (
     <li className="flex flex-wrap gap-4">
-      {scene.clipUrl ? (
-        <video key={scene.clipUrl} controls muted preload="metadata" src={scene.clipUrl} className="h-28 w-48 rounded border border-white/10 bg-black object-contain" />
-      ) : (
-        <div className="flex h-28 w-48 items-center justify-center rounded border border-dashed border-white/20 text-xs text-zinc-500">لسه مفيش لقطة</div>
-      )}
+      <div className="relative">
+        {!scene.clipUrl ? (
+          <div className="flex h-40 w-64 items-center justify-center rounded border border-dashed border-white/20 text-xs text-zinc-500">لسه مفيش لقطة</div>
+        ) : scene.kind === "image" ? (
+          <img src={scene.clipUrl} alt={scene.creator ?? ""} className={frame} />
+        ) : (
+          <video key={scene.clipUrl} controls muted autoPlay loop playsInline src={scene.clipUrl} className={frame} />
+        )}
+        {changing && <div role="status" className="absolute inset-0 flex items-center justify-center rounded bg-black/75 text-sm">بدوّر على لقطة تانية...</div>}
+      </div>
       <div className="flex min-w-60 flex-1 flex-col gap-2 text-sm">
         <p>
           <span className="text-zinc-500">
@@ -303,26 +318,35 @@ function SceneRow({ scene, busy, onReplace }: { scene: Scene; busy: boolean; onR
           {scene.canonical_text}
         </p>
         {scene.start_ms !== null && scene.speech_text !== scene.canonical_text && <p className="text-xs text-violet-300">اتقرا كده: {scene.speech_text}</p>}
+        {scene.provider && (
+          <p className="text-xs text-zinc-500">
+            {scene.kind === "image" ? "صورة أرشيفية" : "فيديو"} ·{" "}
+            <a href={scene.source_page_url ?? undefined} target="_blank" rel="noreferrer" className="hover:underline" dir="ltr">
+              {scene.provider}
+            </a>
+          </p>
+        )}
         {scene.flag_reason && <p className="text-xs text-amber-400 break-words">{scene.flag_reason}</p>}
         <form
-          className="flex gap-2"
+          className="flex flex-wrap gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            void onReplace(query).then(() => setQuery(""));
+            void change();
           }}
         >
+          <button type="submit" disabled={busy || changing} className="rounded bg-violet-600 px-4 py-1.5 text-xs font-medium disabled:opacity-40">
+            {query.trim() ? "دوّر وغيّر اللقطة" : "غيّر اللقطة"}
+          </button>
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            dir="ltr"
+            maxLength={60}
             aria-label={`كلمة بحث لمشهد ${scene.segment_index + 1}`}
-            placeholder="prison cell"
-            className="w-40 rounded border border-white/15 bg-black/30 px-2 py-1 text-xs"
+            placeholder="كلمة بحث بالإنجليزي (اختياري)"
+            className="w-56 rounded border border-white/15 bg-black/30 px-2 py-1.5 text-xs"
           />
-          <button type="submit" disabled={busy} className="rounded border border-white/15 px-3 py-1 text-xs hover:bg-white/5 disabled:opacity-40">
-            بدّل اللقطة
-          </button>
         </form>
+        {error && <p className="text-xs text-red-400 break-words">{error}</p>}
       </div>
     </li>
   );

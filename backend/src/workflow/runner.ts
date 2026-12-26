@@ -2,14 +2,28 @@ import type Database from "better-sqlite3";
 import { getEpisode, latestCheckpoint, listEpisodes, listScenes, updateEpisode, findPendingProviderRequests, updateProviderRequest } from "../db/repo.js";
 import { emitJobEvent } from "./events.js";
 import { InsufficientBudgetError, UnresolvedUnknownUsageError } from "../budget/ledger.js";
+import * as gemini from "../providers/gemini.js";
 import { ProviderError } from "../providers/types.js";
-import { runAssets } from "./assets.js";
+import { rememberRendered, runAssets } from "./assets.js";
+import { makeKit, readKit } from "./publish.js";
 import { renderVideo, shortWindows } from "./render.js";
 import { runResearch, runScript, validateScriptForVoice } from "./writing.js";
 import { runVoice, type ScriptSegment } from "./voice.js";
 
 let processing = false; // one production job at a time
 const queue: string[] = [];
+let current: { episodeId: string; work: Promise<void>; letGo: () => void } | undefined;
+
+/**
+ * Stops waiting for an episode so the others can go on, even when its stage is stuck and will never
+ * answer. Resolves when that stage really ends; undefined means it was not running.
+ */
+export function dropEpisode(episodeId: string): Promise<void> | undefined {
+  for (let i = queue.length - 1; i >= 0; i--) if (queue[i] === episodeId) queue.splice(i, 1);
+  if (current?.episodeId !== episodeId) return undefined;
+  current.letGo();
+  return current.work;
+}
 
 export function enqueueEpisode(episodeId: string): void {
   if (!queue.includes(episodeId)) queue.push(episodeId);
@@ -22,11 +36,16 @@ async function drainQueue(): Promise<void> {
   try {
     let episodeId: string | undefined;
     while ((episodeId = queue.shift())) {
-      await processOnce(episodeId).catch(() => {
+      const work = processOnce(episodeId).catch(() => {
         /* errors are already recorded on the episode/job events inside processOnce */
       });
+      let letGo = () => {};
+      const dropped = new Promise<void>((resolve) => (letGo = resolve));
+      current = { episodeId, work, letGo };
+      await Promise.race([work, dropped]);
     }
   } finally {
+    current = undefined;
     processing = false;
   }
 }
@@ -86,7 +105,7 @@ async function processOnce(episodeId: string): Promise<void> {
       case "ASSETS": {
         const { missing } = await runAssets(d, episodeId, aspect);
         if (missing.length > 0) {
-          pause(`مالقيتش لقطة لمشهد ${missing.map((i) => i + 1).join(" و")}. اكتب كلمة بحث تانية جنب المشهد، أو راجع مفاتيح Pixabay وCoverr، وبعدها استكمل`);
+          pause(`مالقيتش لقطة لمشهد ${missing.map((i) => i + 1).join(" و")}. غيّر لقطته بكلمة بحث من عندك، أو راجع مفاتيح Pixabay وCoverr، وبعدها استكمل`);
           return;
         }
         updateEpisode(d, episodeId, { stage: "EDIT" });
@@ -94,6 +113,7 @@ async function processOnce(episodeId: string): Promise<void> {
       }
       case "EDIT": {
         await renderVideo(d, episodeId, aspect);
+        rememberRendered(d, episodeId);
         updateEpisode(d, episodeId, { stage: aspect === "16:9" && episode.shorts_count > 0 ? "SHORTS" : "READY" });
         break;
       }
@@ -109,6 +129,12 @@ async function processOnce(episodeId: string): Promise<void> {
     if (after?.status !== "active") return; // cancelled while the stage was running
     updateEpisode(d, episodeId, after.stage === "READY" ? { status: "ready", error_json: null } : { error_json: null });
     if (after.stage !== "READY") enqueueEpisode(episodeId);
+    else if (!readKit(episodeId) && gemini.isConfigured()) {
+      // The video is done and usable; a failure here only means pressing the button later.
+      await makeKit(d, episodeId).catch((err) =>
+        emitJobEvent(d, { episodeId, stage: "READY", type: "needs_review", message: `العنوان والثمبنيل ماكملوش: ${String(err instanceof Error ? err.message : err).slice(0, 200)}` })
+      );
+    }
   } catch (err) {
     const message = String(err instanceof Error ? err.message : err);
     const status =

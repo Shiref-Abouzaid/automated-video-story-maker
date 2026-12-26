@@ -10,6 +10,7 @@ import episodeRoutes from "./routes/episodes.js";
 import connectionRoutes from "./routes/connections.js";
 import budgetRoutes from "./routes/budget.js";
 import miscRoutes from "./routes/misc.js";
+import publishRoutes from "./routes/publish.js";
 
 /** Assumes openDb() has already been called (routes read the db via the getDb() singleton). */
 export async function buildApp(dataDir: string, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
@@ -36,6 +37,7 @@ export async function buildApp(dataDir: string, opts: { logger?: boolean } = {})
   await app.register(connectionRoutes);
   await app.register(budgetRoutes);
   await app.register(miscRoutes);
+  await app.register(publishRoutes);
 
   return app;
 }

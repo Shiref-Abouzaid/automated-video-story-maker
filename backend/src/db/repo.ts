@@ -157,12 +157,13 @@ export function insertScene(
     speechText: string;
     visualIntent?: string;
     searchTerms?: string[];
+    archiveQuery?: string;
   }
 ): string {
   const id = newId("scene");
   db.prepare(
-    `INSERT INTO scenes (id, episode_id, segment_index, canonical_text, speech_text, visual_intent, search_terms_json, created_at, updated_at)
-     VALUES (@id, @episode_id, @segment_index, @canonical_text, @speech_text, @visual_intent, @search_terms_json, @now, @now)`
+    `INSERT INTO scenes (id, episode_id, segment_index, canonical_text, speech_text, visual_intent, search_terms_json, archive_query, created_at, updated_at)
+     VALUES (@id, @episode_id, @segment_index, @canonical_text, @speech_text, @visual_intent, @search_terms_json, @archive_query, @now, @now)`
   ).run({
     id,
     episode_id: input.episodeId,
@@ -171,6 +172,7 @@ export function insertScene(
     speech_text: input.speechText,
     visual_intent: input.visualIntent ?? null,
     search_terms_json: input.searchTerms ? JSON.stringify(input.searchTerms) : null,
+    archive_query: input.archiveQuery ?? null,
     now: nowIso(),
   });
   return id;
@@ -187,6 +189,7 @@ export function listScenes(db: Database.Database, episodeId: string) {
     end_ms: number | null;
     visual_intent: string | null;
     search_terms_json: string | null;
+    archive_query: string | null;
     asset_id: string | null;
     constraints_json: string | null;
     status: string;
@@ -196,6 +199,16 @@ export function listScenes(db: Database.Database, episodeId: string) {
 
 export function deleteScenesForEpisode(db: Database.Database, episodeId: string): void {
   db.prepare("DELETE FROM scenes WHERE episode_id = ?").run(episodeId);
+}
+
+/** Removes an episode and what belongs only to it. Spending stays in budget_ledger, so the month still adds up. */
+export function deleteEpisode(db: Database.Database, id: string): void {
+  db.transaction(() => {
+    const assets = db.prepare("SELECT DISTINCT asset_id FROM scenes WHERE episode_id = ? AND asset_id IS NOT NULL").all(id) as { asset_id: string }[];
+    for (const table of ["scenes", "research_claims", "checkpoints", "job_events", "provider_requests"]) db.prepare(`DELETE FROM ${table} WHERE episode_id = ?`).run(id);
+    for (const { asset_id } of assets) db.prepare("DELETE FROM assets WHERE id = @id AND NOT EXISTS (SELECT 1 FROM scenes WHERE asset_id = @id)").run({ id: asset_id });
+    db.prepare("DELETE FROM episodes WHERE id = ?").run(id);
+  })();
 }
 
 export function getScene(db: Database.Database, id: string) {
@@ -245,6 +258,7 @@ export interface AssetRow {
   id: string;
   provider: string;
   provider_asset_id: string | null;
+  kind: "video" | "image";
   local_path: string | null;
   source_page_url: string | null;
   remote_media_url: string | null;

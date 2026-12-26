@@ -19,6 +19,7 @@ interface PixabayVideoRendition {
   width: number;
   height: number;
   size: number;
+  thumbnail?: string;
 }
 
 interface PixabayHit {
@@ -85,6 +86,7 @@ function toCandidate(hit: PixabayHit, targetWidth: number, targetHeight: number)
     providerAssetId: String(hit.id),
     sourcePageUrl: hit.pageURL,
     tags: hit.tags.split(",").map((t) => t.trim()).filter(Boolean),
+    previewUrl: hit.videos.small?.thumbnail ?? best.thumbnail,
     downloadRef: best.url,
     widthPx: best.width,
     heightPx: best.height,

@@ -26,9 +26,10 @@ function hit(overrides: Partial<Record<string, unknown>> = {}) {
     id: "c1",
     title: "Ocean waves",
     tags: ["ocean"],
-    duration_millis: 10000,
-    width: 1920,
-    height: 1080,
+    duration: "10.4",
+    max_width: 1920,
+    max_height: 1080,
+    thumbnail: "https://cdn/c1.jpg",
     is_premium: false,
     is_ai_generated: false,
     page_url: "https://coverr.co/videos/c1",
@@ -70,6 +71,7 @@ describe("coverr adapter — real request construction", () => {
     if (outcome.kind === "selected") {
       expect(outcome.candidate.downloadRef).toBe("https://cdn/c1-download.mp4");
       expect(outcome.candidate.downloadRef).not.toContain("preview");
+      expect(outcome.candidate).toMatchObject({ durationSeconds: 10.4, widthPx: 1920, previewUrl: "https://cdn/c1.jpg" });
     }
   });
 
@@ -87,6 +89,21 @@ describe("coverr adapter — real request construction", () => {
     const coverr = await import("../src/providers/coverr.js");
     const outcome = await coverr.searchVideos(db, "ocean");
     expect(outcome.kind).toBe("integration_error");
+  });
+
+  it("classifies Coverr's own 403 for the hourly limit as rate_limited", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response('{"message":"Exceeded query limit"}', { status: 403 }));
+    const coverr = await import("../src/providers/coverr.js");
+    expect(await coverr.searchVideos(db, "sea")).toEqual({ kind: "rate_limited" });
+  });
+
+  it("finds clips from earlier searches by title or tag, without a request", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ hits: [hit(), hit({ id: "c2", title: "Old town", tags: ["street"] })] }));
+    const coverr = await import("../src/providers/coverr.js");
+    await coverr.searchVideos(db, "anything");
+    expect(coverr.searchSeen(db, "wave").map((c) => c.providerAssetId)).toEqual(["c1"]);
+    expect(coverr.searchSeen(db, "ocean street")).toEqual([]);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   it("classifies a 429 as rate_limited", async () => {

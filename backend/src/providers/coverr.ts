@@ -22,9 +22,12 @@ interface CoverrHit {
   id: string;
   title?: string;
   tags?: string[];
-  duration_millis?: number;
-  width?: number;
-  height?: number;
+  duration?: string; // seconds
+  max_width?: number;
+  max_height?: number;
+  is_vertical?: boolean;
+  thumbnail?: string;
+  poster?: string;
   is_premium?: boolean;
   is_ai_generated?: boolean;
   page_url?: string;
@@ -84,17 +87,17 @@ function toCandidate(hit: CoverrHit): UnifiedStockCandidate | undefined {
     sourcePageUrl: hit.page_url,
     title: hit.title,
     tags: hit.tags,
-    previewUrl: hit.urls.mp4_preview,
+    previewUrl: hit.thumbnail ?? hit.poster ?? hit.urls.poster,
     downloadRef: downloadUrl,
-    widthPx: hit.width ?? 0, // unknown until probed after download if the API omits it
-    heightPx: hit.height ?? 0,
-    durationSeconds: hit.duration_millis ? hit.duration_millis / 1000 : 0,
+    widthPx: hit.max_width ?? 0,
+    heightPx: hit.max_height ?? 0,
+    durationSeconds: Number(hit.duration) || 0,
     license: "Coverr free-tier license (https://coverr.co/license) — free, non-premium, non-AI-generated footage only",
     attribution: hit.title ? `"${hit.title}" via Coverr (coverr.co)` : "Video via Coverr (coverr.co)",
   };
 }
 
-export async function searchVideos(db: Database.Database, query: string, pageSize = 10): Promise<StockSearchOutcome> {
+export async function searchVideos(db: Database.Database, query: string, pageSize = 25): Promise<StockSearchOutcome> {
   if (!isConfigured()) return { kind: "not_configured" };
   if (!withinFreeTierBudget()) return { kind: "rate_limited" };
 
@@ -124,7 +127,9 @@ async function fetchLive(query: string, pageSize: number): Promise<CoverrRespons
     return { outcome: { kind: "rate_limited", retryAfterSeconds: reset ? Number(reset) : undefined } };
   }
   if (res.status === 401 || res.status === 403) {
-    return { outcome: { kind: "integration_error", message: `HTTP ${res.status}: ${await res.text()}`, retryable: false } };
+    const message = await res.text();
+    if (/limit/i.test(message)) return { outcome: { kind: "rate_limited" } }; // the free 50 an hour, answered as a 403
+    return { outcome: { kind: "integration_error", message: `HTTP ${res.status}: ${message}`, retryable: false } };
   }
   if (!res.ok) {
     return { outcome: { kind: "integration_error", message: `HTTP ${res.status}: ${await res.text()}`, retryable: res.status >= 500 } };
@@ -142,7 +147,7 @@ export async function downloadCandidate(db: Database.Database, candidate: Unifie
   let url = candidate.downloadRef;
   let res = await fetch(url);
   if ((res.status === 403 || res.status === 410) && isConfigured()) {
-    const fresh = await fetchLive(query, 10);
+    const fresh = await fetchLive(query, 25);
     if (!("outcome" in fresh)) {
       const refreshed = fresh.hits.find((h) => h.id === candidate.providerAssetId)?.urls.mp4_download;
       if (refreshed) {
@@ -155,4 +160,24 @@ export async function downloadCandidate(db: Database.Database, candidate: Unifie
   const localPath = join(outDir, `${fileBaseName}.mp4`);
   writeFileSync(localPath, Buffer.from(await res.arrayBuffer()));
   return localPath;
+}
+
+/**
+ * Clips already seen in earlier searches whose title or tags carry every word of the query. Costs
+ * no request, so it answers first and keeps working when the hourly limit is used up.
+ */
+export function searchSeen(db: Database.Database, query: string): UnifiedStockCandidate[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const rows = db.prepare("SELECT response_json FROM stock_search_cache WHERE provider = 'coverr' ORDER BY created_at DESC LIMIT 400").all() as { response_json: string }[];
+  const found = new Map<string, UnifiedStockCandidate>();
+  for (const row of rows) {
+    for (const hit of (JSON.parse(row.response_json) as CoverrResponse).hits ?? []) {
+      const about = `${hit.title ?? ""} ${(hit.tags ?? []).join(" ")}`.toLowerCase().split(/[^a-z]+/);
+      if (found.has(hit.id) || !words.every((w) => about.some((a) => a === w || a === `${w}s` || `${a}s` === w))) continue;
+      const candidate = toCandidate(hit);
+      if (candidate) found.set(hit.id, candidate);
+    }
+  }
+  return [...found.values()];
 }

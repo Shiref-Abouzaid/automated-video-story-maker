@@ -27,6 +27,10 @@ function migrate(instance: Database.Database): void {
   if (!episodeColumns.some((c) => c.name === "aspect_ratio")) {
     instance.exec("ALTER TABLE episodes ADD COLUMN aspect_ratio TEXT");
   }
+  const sceneColumns = instance.prepare("PRAGMA table_info(scenes)").all() as { name: string }[];
+  if (!sceneColumns.some((c) => c.name === "archive_query")) {
+    instance.exec("ALTER TABLE scenes ADD COLUMN archive_query TEXT");
+  }
   const assetColumns = instance.prepare("PRAGMA table_info(assets)").all() as { name: string }[];
   if (!assetColumns.some((c) => c.name === "remote_media_url")) {
     instance.exec("ALTER TABLE assets ADD COLUMN remote_media_url TEXT");
