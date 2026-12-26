@@ -11,6 +11,7 @@ RESEARCH → SCRIPT → AWAITING_SCRIPT_APPROVAL (owner) → VOICE → ASSETS �
 | `workflow/runner.ts` | Moves one episode forward one stage at a time; pausing, errors, restart recovery |
 | `workflow/writing.ts` | Research and script prompts (Gemini) |
 | `workflow/voice.ts` | Narration, and `take-1.json`: model, voice, settings and per-character timing |
+| `workflow/speechText.ts` | Applies the owner's pronunciation notes by meaning; only noted words may change |
 | `workflow/assets.ts` | One licensed clip per scene, downloaded to disk |
 | `workflow/captions.ts` | Caption lines as ASS (burned in) and SRT |
 | `workflow/render.ts` | FFmpeg assembly, output check, shorts |
@@ -18,7 +19,7 @@ RESEARCH → SCRIPT → AWAITING_SCRIPT_APPROVAL (owner) → VOICE → ASSETS �
 
 ## Rules worth keeping
 
-- **Voice is paid once per text.** A take whose text hash matches is reused, even if global voice settings changed since.
+- **Voice is paid once per script.** The take is reused until the owner presses regenerate, even if voice settings or pronunciation notes changed since.
 - **`ASSETS` is safe to repeat.** It skips scenes whose clip is already on disk, so resume always re-enters there.
 - **Provider failures are not "no results".** A bad key or rate limit is logged and that provider is skipped for the rest of the run.
 - **Stock searches are one or two English words** (`util/visualQuery.ts`), an owner decision.

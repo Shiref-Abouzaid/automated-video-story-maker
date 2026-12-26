@@ -8,7 +8,7 @@ import * as elevenlabs from "../providers/elevenlabs.js";
 import type { SpeechTimingCharacter } from "../providers/elevenlabs.js";
 import { reserveBudget, commitReservation, releaseReservation } from "../budget/ledger.js";
 import { createProviderRequest, deleteScenesForEpisode, insertScene, listScenes, updateProviderRequest, updateScene } from "../db/repo.js";
-import { applyPronunciationDictionary, type PronunciationEntry } from "../util/pronunciation.js";
+import { toSpeech } from "./speechText.js";
 
 export function scriptHash(text: string): string {
   return createHash("sha256").update(text).digest("hex");
@@ -16,7 +16,8 @@ export function scriptHash(text: string): string {
 
 /** Saved beside every take: exactly how it was made, plus per-character timing for captions. */
 export interface TakeInfo {
-  textHash: string;
+  textHash: string; // of the script as approved, not of the spoken spelling
+  spoken?: string[]; // what was read for each segment; absent on takes that read the script as is
   file: string;
   fixture: boolean;
   modelId: string;
@@ -62,14 +63,15 @@ export interface ScriptSegment {
 
 /** Speaks the approved script once and lays out one timed scene per segment. */
 export async function runVoice(db: Database.Database, episodeId: string, segments: ScriptSegment[]): Promise<void> {
-  const dictionary = db.prepare("SELECT word, alias FROM pronunciation_dictionary WHERE active = 1").all() as PronunciationEntry[];
-  const spoken = segments.map((s) => applyPronunciationDictionary(s.canonicalText, dictionary));
-  const text = spoken.join(" ");
+  const lines = segments.map((s) => s.canonicalText);
+  const textHash = scriptHash(lines.join(" "));
 
-  // A take of this exact text is already paid for: reuse it, even if global voice settings changed.
+  // A take of this script is already paid for: reuse it until the owner asks for a new one, even
+  // if voice settings or pronunciation notes changed since.
   const existing = readTake(episodeId);
-  const reusable = existing && !existing.fixture && existing.textHash === scriptHash(text) && existsSync(narrationAudioPath(episodeId));
-  const take = reusable ? existing : await generateTake(db, episodeId, text);
+  const reusable = existing && !existing.fixture && existing.textHash === textHash && existsSync(narrationAudioPath(episodeId));
+  const take = reusable ? existing : await generateTake(db, episodeId, textHash, await speechFor(db, episodeId, lines));
+  const spoken = take.spoken?.length === lines.length ? take.spoken : lines;
   if (reusable) emitJobEvent(db, { episodeId, stage: "VOICE", type: "log", message: "الصوت متسجل قبل كده لنفس النص، فاستخدمته من غير توليد جديد" });
 
   // Re-recording the same script keeps its scenes, and so the clips already chosen for them.
@@ -92,7 +94,19 @@ export async function runVoice(db: Database.Database, episodeId: string, segment
   mapSegmentTimings(db, episodeId, take.characters);
 }
 
-async function generateTake(db: Database.Database, episodeId: string, text: string): Promise<TakeInfo> {
+async function speechFor(db: Database.Database, episodeId: string, lines: string[]): Promise<string[]> {
+  const { spoken, unresolved } = await toSpeech(db, lines, episodeId);
+  const changed = lines.flatMap((l, i) => {
+    const after = spoken[i]!.split(/\s+/);
+    return l.split(/\s+/).flatMap((w, j) => (after[j] !== w ? [`${w} ← ${after[j]}`] : []));
+  });
+  if (changed.length > 0) emitJobEvent(db, { episodeId, stage: "VOICE", type: "log", message: `نطق متظبط حسب المعنى: ${changed.join("، ")}` });
+  if (unresolved) emitJobEvent(db, { episodeId, stage: "VOICE", type: "needs_review", message: "ملاحظات النطق ماتطبقتش على كل السطور. اسمع الكلمات دي كويس" });
+  return spoken;
+}
+
+async function generateTake(db: Database.Database, episodeId: string, textHash: string, spoken: string[]): Promise<TakeInfo> {
+  const text = spoken.join(" ");
   const reservationId = elevenlabs.isConfigured()
     ? reserveBudget(db, {
         provider: "elevenlabs",
@@ -107,7 +121,7 @@ async function generateTake(db: Database.Database, episodeId: string, text: stri
   try {
     const result = await elevenlabs.generateSpeechWithTiming(text, audioDir(episodeId), TAKE);
     const { localPath, ...made } = result;
-    const take: TakeInfo = { ...made, textHash: scriptHash(text), file: localPath.split(/[\\/]/).pop()!, createdAt: new Date().toISOString() };
+    const take: TakeInfo = { ...made, textHash, spoken, file: localPath.split(/[\\/]/).pop()!, createdAt: new Date().toISOString() };
     writeFileSync(takeInfoPath(episodeId), JSON.stringify(take), "utf8");
     updateProviderRequest(db, request.id, {
       status: "succeeded",

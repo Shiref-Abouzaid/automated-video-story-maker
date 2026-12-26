@@ -22,7 +22,7 @@ export async function buildApp(dataDir: string, opts: { logger?: boolean } = {})
   // without this, every route's `Schema.parse(req.body)` throw surfaces as a 500.
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof ZodError) {
-      return reply.code(400).send({ error: "invalid_request", issues: err.issues });
+      return reply.code(400).send({ error: "invalid_request", message: err.issues[0]?.message, issues: err.issues });
     }
     reply.send(err);
   });

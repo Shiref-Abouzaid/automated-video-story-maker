@@ -70,8 +70,8 @@ CREATE TABLE IF NOT EXISTS research_claims (
 CREATE TABLE IF NOT EXISTS pronunciation_dictionary (
   id TEXT PRIMARY KEY,
   word TEXT NOT NULL,
-  alias TEXT NOT NULL,
-  notes TEXT,
+  alias TEXT NOT NULL, -- fixed respelling; '' when only described
+  notes TEXT, -- what goes wrong and when; judged in context by Gemini
   version INTEGER NOT NULL DEFAULT 1,
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))

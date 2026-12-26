@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, subscribeEpisodeEvents, type Episode, type Scene, type VoiceTake } from "../api/client";
+import PronunciationNotes from "../components/PronunciationNotes";
 import StatusBadge from "../components/StatusBadge";
 
 interface Script {
@@ -237,6 +238,8 @@ function EpisodeDetail({ id }: { id: string }) {
         </section>
       )}
 
+      {hasVoice && <PronunciationNotes hint="بعد ما تضيف الكلمة، دوس «ولّد الصوت من جديد» عشان تتطبق على الحلقة دي. الحلقات الجاية هتاخدها لوحدها." />}
+
       {scenes.length > 0 && (
         <section className="rounded-lg border border-white/10 p-5">
           <h3 className="text-sm font-semibold mb-3">المشاهد ({scenes.length})</h3>
@@ -299,6 +302,7 @@ function SceneRow({ scene, busy, onReplace }: { scene: Scene; busy: boolean; onR
           </span>
           {scene.canonical_text}
         </p>
+        {scene.start_ms !== null && scene.speech_text !== scene.canonical_text && <p className="text-xs text-violet-300">اتقرا كده: {scene.speech_text}</p>}
         {scene.flag_reason && <p className="text-xs text-amber-400 break-words">{scene.flag_reason}</p>}
         <form
           className="flex gap-2"

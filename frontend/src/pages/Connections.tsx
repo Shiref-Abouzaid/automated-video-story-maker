@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type ConnectionsResponse, type StockTestSearchResult } from "../api/client";
+import PronunciationNotes from "../components/PronunciationNotes";
 import StatusBadge from "../components/StatusBadge";
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -112,51 +113,7 @@ export default function Connections() {
         {!connections && <p className="text-sm text-zinc-400">جاري الفحص...</p>}
       </div>
 
-      <PronunciationEditor />
+      <PronunciationNotes />
     </div>
-  );
-}
-
-function PronunciationEditor() {
-  const [entries, setEntries] = useState<{ id: string; word: string; alias: string; notes: string | null }[]>([]);
-  const [word, setWord] = useState("");
-  const [alias, setAlias] = useState("");
-
-  async function load() {
-    setEntries((await api.pronunciation()) as typeof entries);
-  }
-
-  useEffect(() => {
-    void load();
-  }, []);
-
-  async function add(e: React.FormEvent) {
-    e.preventDefault();
-    if (!word.trim() || !alias.trim()) return;
-    await api.addPronunciation(word, alias);
-    setWord("");
-    setAlias("");
-    void load();
-  }
-
-  return (
-    <section className="rounded-lg border border-white/10 p-5">
-      <h3 className="text-sm font-semibold mb-2">قاموس النطق</h3>
-      <p className="text-xs text-zinc-500 mb-3">تعديل لكلمة بعينها فقط — مفيش استبدال تلقائي شامل لحرف "ق" أو أي حرف تاني.</p>
-      <form onSubmit={add} className="flex gap-2 mb-3">
-        <input value={word} onChange={(e) => setWord(e.target.value)} placeholder="الكلمة الأصلية" className="flex-1 rounded border border-white/15 bg-black/30 px-2 py-1.5 text-sm" />
-        <input value={alias} onChange={(e) => setAlias(e.target.value)} placeholder="بديل النطق" className="flex-1 rounded border border-white/15 bg-black/30 px-2 py-1.5 text-sm" />
-        <button type="submit" className="rounded bg-violet-600 px-3 py-1.5 text-sm">إضافة</button>
-      </form>
-      <ul className="text-sm flex flex-col gap-1">
-        {entries.map((e) => (
-          <li key={e.id} className="flex justify-between">
-            <span>{e.word}</span>
-            <span className="text-zinc-400">← {e.alias}</span>
-          </li>
-        ))}
-        {entries.length === 0 && <li className="text-zinc-500">مفيش كلمات مضافة لسه.</li>}
-      </ul>
-    </section>
   );
 }

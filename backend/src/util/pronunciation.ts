@@ -20,3 +20,20 @@ export function applyPronunciationDictionary(canonicalText: string, entries: Pro
   }
   return speech;
 }
+
+/** Spelling that ignores vowel marks, hamza forms and final ة/ه or ى/ي, so "ميّه" and "مية" are one word. */
+function plain(word: string): string {
+  return word
+    .replace(/[^\p{L}\p{N}]/gu, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ة$/, "ه")
+    .replace(/ى$/, "ي");
+}
+
+/** Whether a word from the script is the noted word, alone or behind و ف ب ل ال. (ك is left out: it would turn كمية into مية.) */
+export function noteMatches(noted: string, word: string): boolean {
+  const target = plain(noted);
+  const found = plain(word);
+  if (!target || !found.endsWith(target)) return false;
+  return /^(?:[وف]?(?:[بل]?(?:ال)?|لل))$/.test(found.slice(0, found.length - target.length));
+}

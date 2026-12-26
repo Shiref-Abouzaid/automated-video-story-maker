@@ -59,6 +59,7 @@ export interface Scene {
   id: string;
   segment_index: number;
   canonical_text: string;
+  speech_text: string;
   visual_intent: string | null;
   search_terms_json: string | null;
   start_ms: number | null;
@@ -68,6 +69,13 @@ export interface Scene {
   provider: string | null;
   source_page_url: string | null;
   clipUrl: string | null;
+}
+
+export interface PronunciationNote {
+  id: string;
+  word: string;
+  alias: string;
+  notes: string | null;
 }
 
 export interface VoiceTake {
@@ -133,8 +141,11 @@ export const api = {
     ),
   episodeFiles: (id: string) => request<{ path: string; url: string; sizeBytes: number }[]>(`/episodes/${id}/files`),
   readyEpisodes: () => request<Episode[]>("/episodes-ready"),
-  pronunciation: () => request<unknown[]>("/pronunciation"),
-  addPronunciation: (word: string, alias: string, notes?: string) =>
+  pronunciation: () => request<PronunciationNote[]>("/pronunciation"),
+  removePronunciation: (id: string) => request<void>(`/pronunciation/${id}`, { method: "DELETE" }),
+  tryPronunciation: (text: string, speak: boolean) =>
+    request<{ spoken: string; unresolved: boolean; audio: string | null }>("/pronunciation/try", { method: "POST", body: JSON.stringify({ text, speak }) }),
+  addPronunciation: (word: string, notes: string, alias: string) =>
     request("/pronunciation", { method: "POST", body: JSON.stringify({ word, alias, notes }) }),
 };
 
